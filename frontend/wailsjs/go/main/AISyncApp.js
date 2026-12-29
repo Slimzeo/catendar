@@ -10,6 +10,18 @@ export function CancelConversationSync() {
   return window['go']['main']['AISyncApp']['CancelConversationSync']();
 }
 
+export function CancelOrganize() {
+  return window['go']['main']['AISyncApp']['CancelOrganize']();
+}
+
+export function GetAIPreferences() {
+  return window['go']['main']['AISyncApp']['GetAIPreferences']();
+}
+
+export function GetEmailAccount() {
+  return window['go']['main']['AISyncApp']['GetEmailAccount']();
+}
+
 export function GetAISyncSetup() {
   return window['go']['main']['AISyncApp']['GetAISyncSetup']();
 }
@@ -24,6 +36,10 @@ export function GetConversationActivity() {
 
 export function GetConversationSync() {
   return window['go']['main']['AISyncApp']['GetConversationSync']();
+}
+
+export function GetOrganizeStatus() {
+  return window['go']['main']['AISyncApp']['GetOrganizeStatus']();
 }
 
 export function GetSourceEmail(arg1) {
@@ -52,6 +68,10 @@ export function StartAISync() {
 
 export function StartConversationSync() {
   return window['go']['main']['AISyncApp']['StartConversationSync']();
+}
+
+export function StartOrganize(arg1, arg2) {
+  return window['go']['main']['AISyncApp']['StartOrganize'](arg1, arg2);
 }
 
 export function TestEmailAccount(arg1) {

@@ -12,6 +12,7 @@ after(async () => {
 })
 
 function seedLongTask() {
+  localStorage.setItem('catendar-home-view', 'board')
   const date = new Date()
   const day = [date.getFullYear(), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')].join('-')
   const task = {

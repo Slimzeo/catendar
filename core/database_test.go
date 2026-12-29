@@ -502,7 +502,7 @@ func TestOpenDatabaseKeepsLegacyWorkspaceCardsAndReviewsWorking(t *testing.T) {
 	}
 	for _, table := range []string{"events", "event_days", "chat_activities"} {
 		var count int
-		if err := db.QueryRow("SELECT COUNT(*) FROM pragma_table_info('"+table+"') WHERE name = 'registrations'").Scan(&count); err != nil || count != 1 {
+		if err := db.QueryRow("SELECT COUNT(*) FROM pragma_table_info('" + table + "') WHERE name = 'registrations'").Scan(&count); err != nil || count != 1 {
 			t.Fatalf("legacy %s.registrations = %d err=%v", table, count, err)
 		}
 	}
@@ -647,5 +647,44 @@ func writeDataDirectoryTestFile(t *testing.T, path, content string) {
 	}
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatalf("write %s: %v", path, err)
+	}
+}
+
+func TestOpenDatabaseAddsDshPathToLegacyAISettings(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "calendar.db")
+	legacy, err := sql.Open("sqlite3", path)
+	if err != nil {
+		t.Fatalf("open legacy database: %v", err)
+	}
+	if _, err := legacy.Exec(`
+		CREATE TABLE ai_settings (
+			id INTEGER PRIMARY KEY CHECK (id = 1),
+			provider TEXT NOT NULL DEFAULT 'codex',
+			codex_path TEXT NOT NULL DEFAULT '',
+			claude_path TEXT NOT NULL DEFAULT ''
+		);
+		INSERT INTO ai_settings (id, provider, codex_path, claude_path)
+		VALUES (1, 'claude', '/tmp/codex', '/tmp/claude');
+	`); err != nil {
+		legacy.Close()
+		t.Fatalf("create legacy AI settings: %v", err)
+	}
+	if err := legacy.Close(); err != nil {
+		t.Fatalf("close legacy database: %v", err)
+	}
+
+	db, err := openDatabase(path)
+	if err != nil {
+		t.Fatalf("migrate database: %v", err)
+	}
+	defer db.Close()
+	var provider, codexPath, claudePath, dshPath string
+	if err := db.QueryRow("SELECT provider, codex_path, claude_path, dsh_path FROM ai_settings WHERE id = 1").
+		Scan(&provider, &codexPath, &claudePath, &dshPath); err != nil {
+		t.Fatalf("read migrated AI settings: %v", err)
+	}
+	if provider != "claude" || codexPath != "/tmp/codex" || claudePath != "/tmp/claude" || dshPath != "" {
+		t.Fatalf("migrated AI settings changed: provider=%q codex=%q claude=%q dsh=%q",
+			provider, codexPath, claudePath, dshPath)
 	}
 }

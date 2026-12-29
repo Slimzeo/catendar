@@ -78,7 +78,7 @@ const themeOverrides = computed(() => {
 
 <template>
   <n-config-provider :theme="theme" :theme-overrides="themeOverrides">
-    <n-message-provider placement="bottom-right" :duration="2400">
+    <n-message-provider placement="bottom-right" container-style="bottom: 76px" :duration="2400">
       <main-layout />
     </n-message-provider>
   </n-config-provider>

@@ -12,6 +12,7 @@ after(async () => {
 })
 
 function seedConversationSync() {
+  localStorage.setItem('catendar-home-view', 'board')
   const now = new Date()
   const day = [now.getFullYear(), String(now.getMonth() + 1).padStart(2, '0'), String(now.getDate()).padStart(2, '0')].join('-')
   const row = input => ({
@@ -304,7 +305,7 @@ test('toolbar AI Sync starts one manual run, leaves idle paths alone, and keeps 
     // The gear opens the shortcuts tab without touching conversation sync.
     await page.getByRole('button', { name: 'Settings' }).click()
     await page.locator('#settings-title').waitFor()
-    assert.equal(await page.getByRole('tab', { name: 'Keyboard shortcuts' }).getAttribute('aria-selected'), 'true')
+    assert.equal(await page.getByRole('tab', { name: 'General' }).getAttribute('aria-selected'), 'true')
     assert.equal(await startCount(page), 0, 'opening settings must not scan conversations')
     await page.keyboard.press('Escape')
     await page.locator('#settings-title').waitFor({ state: 'hidden' })
@@ -402,34 +403,28 @@ test('conversation review shows full proposals, saves only the Codex path, and r
       await first.locator('.activity-quote').evaluate(element => getComputedStyle(element).webkitLineClamp),
       'none'
     )
-    assert.equal(await panel.getByRole('combobox').count(), 0, 'provider selection belongs to email only')
-
-    // The panel Save persists the Codex path alone; it never saves email or agent settings.
-    await panel.getByPlaceholder('Auto detect').fill('/opt/homebrew/bin/codex')
-    await panel.getByRole('button', { name: 'Save', exact: true }).click()
-    await page.waitForFunction(() => window.conversationCalls.some(call => Array.isArray(call) && call[0] === 'save'))
-    assert.deepEqual(
-      await page.evaluate(() => window.conversationCalls.find(call => Array.isArray(call) && call[0] === 'save')),
-      ['save', '/opt/homebrew/bin/codex']
-    )
-    assert.equal(await page.evaluate(() => window.emailSaves.length), 0)
-    assert.equal(await page.evaluate(() => window.aiSettingsSaves.length), 0)
-    assert.equal(await page.evaluate(() => window.emailStarts.length), 0)
-    await page.getByRole('button', { name: 'Sync email', exact: true }).waitFor()
+    assert.equal(await panel.getByRole('combobox').count(), 0)
+    const secondToggle = panel.getByRole('button', { name: 'Review Archive old brief', exact: true })
+    assert.equal(await secondToggle.getAttribute('aria-expanded'), 'false')
+    assert.equal(await panel.getByRole('button', { name: 'Keep current Archive old brief' }).isVisible(), false)
 
     await panel.getByRole('button', { name: 'Apply Plan launch review' }).click()
     await waitForResolve(page, 11, true)
+    await panel.locator('.history > summary').click()
     await panel.locator('[data-activity-id="11"][data-activity-state="applied"]').waitFor()
     const updatedCard = page.locator('section[data-phase="done"] article[data-task-id="7"]')
     await updatedCard.waitFor()
     assert.match(await updatedCard.innerText(), /Plan launch review/)
 
+    if (await secondToggle.getAttribute('aria-expanded') !== 'true') await secondToggle.click()
     await panel.getByRole('button', { name: 'Keep current Archive old brief' }).click()
     await waitForResolve(page, 12, false)
     await panel.locator('[data-activity-id="12"][data-activity-state="dismissed"]').waitFor()
     await page.locator('.n-message__content').filter({ hasText: 'Kept the current task.' }).first().waitFor()
 
     // Accepting a stale proposal must report the backend's genuine reason.
+    const staleToggle = panel.getByRole('button', { name: 'Review Stale proposal', exact: true })
+    if (await staleToggle.getAttribute('aria-expanded') !== 'true') await staleToggle.click()
     await panel.getByRole('button', { name: 'Apply Stale proposal' }).click()
     await waitForResolve(page, 13, true)
     await panel.locator('[data-activity-id="13"][data-activity-state="dismissed"]').waitFor()
@@ -445,6 +440,22 @@ test('conversation review shows full proposals, saves only the Codex path, and r
     await panel.getByRole('button', { name: 'Cancel', exact: true }).click()
     await page.waitForFunction(() => window.conversationCalls.includes('cancel'))
     await panel.locator('.state-pill').filter({ hasText: 'Cancelled' }).waitFor()
+
+    // Configuration saves the conversation reader's executable independently of the planning agent.
+    await page.getByRole('tab', { name: 'Configuration', exact: true }).click()
+    await page.locator('summary').filter({ hasText: 'Conversation CLI' }).click()
+    await page.getByRole('textbox', { name: 'Codex conversation path' }).fill('/opt/homebrew/bin/codex')
+    await page.getByRole('button', { name: 'Save path', exact: true }).click()
+    await page.waitForFunction(() => window.conversationCalls.some(call => Array.isArray(call) && call[0] === 'save'))
+    assert.deepEqual(
+      await page.evaluate(() => window.conversationCalls.find(call => Array.isArray(call) && call[0] === 'save')),
+      ['save', '/opt/homebrew/bin/codex']
+    )
+    assert.equal(await page.evaluate(() => window.emailSaves.length), 0)
+    assert.equal(await page.evaluate(() => window.aiSettingsSaves.length), 0)
+    assert.equal(await page.evaluate(() => window.emailStarts.length), 0)
+    await page.getByRole('tab', { name: 'Activity', exact: true }).click()
+    await page.getByRole('button', { name: 'Sync email', exact: true }).waitFor()
 
     // No idle/background status polling after the run is terminal.
     await page.waitForTimeout(300)

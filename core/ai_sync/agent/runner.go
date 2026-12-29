@@ -122,12 +122,16 @@ func safeEnvironment(extra []string) []string {
 		"TMPDIR": true, "TMP": true, "TEMP": true,
 		"LANG": true, "LC_ALL": true, "SHELL": true,
 		"CODEX_HOME": true, "CLAUDE_CONFIG_DIR": true,
-		"OPENAI_API_KEY": true, "ANTHROPIC_API_KEY": true,
+		"OPENAI_API_KEY": true, "ANTHROPIC_API_KEY": true, "DEEPSEEK_API_KEY": true,
+		"XDG_CONFIG_HOME": true, "XDG_DATA_HOME": true, "XDG_CACHE_HOME": true,
+		"NODE_EXTRA_CA_CERTS": true, "SSL_CERT_FILE": true, "SSL_CERT_DIR": true,
+		"HTTP_PROXY": true, "HTTPS_PROXY": true, "ALL_PROXY": true, "NO_PROXY": true,
+		"http_proxy": true, "https_proxy": true, "all_proxy": true, "no_proxy": true,
 	}
 	environment := make([]string, 0, len(allowed)+len(extra)+1)
 	for _, entry := range os.Environ() {
 		name, _, ok := strings.Cut(entry, "=")
-		if ok && allowed[name] {
+		if ok && (allowed[name] || strings.HasPrefix(name, "DSH_")) {
 			environment = append(environment, entry)
 		}
 	}

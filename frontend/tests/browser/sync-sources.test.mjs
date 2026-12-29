@@ -16,6 +16,7 @@ function sourceSwitch(page, source, view = 'Board') {
 }
 
 function seedSyncSources() {
+  localStorage.setItem('catendar-home-view', 'board')
   const now = new Date()
   const day = [now.getFullYear(), String(now.getMonth() + 1).padStart(2, '0'), String(now.getDate()).padStart(2, '0')].join('-')
   const rows = [{
@@ -115,7 +116,19 @@ function seedSyncSources() {
       record('GetAISyncSetup')
       return setup
     },
-    SaveEmailAccount: async input => ({ id: 'primary', ...input, configured: true, hasCredential: Boolean(input.secret) }),
+    GetAIPreferences: async () => {
+      record('GetAIPreferences')
+      return setup.agent
+    },
+    GetEmailAccount: async () => {
+      record('GetEmailAccount')
+      return setup.email
+    },
+    SaveEmailAccount: async input => {
+      record('SaveEmailAccount', [input])
+      setup.email = { ...setup.email, ...input, configured: true, hasCredential: Boolean(input.secret) || setup.email.hasCredential }
+      return setup.email
+    },
     TestEmailAccount: async () => {
       record('TestEmailAccount')
     },
@@ -138,7 +151,10 @@ function seedSyncSources() {
       record('GetSourceEmail')
       return { id: 'm1', messageId: 'm1', subject: '', sender: '', receivedAt: '', sourceUrl: '', text: '' }
     },
-    SaveAISettings: async () => {}
+    SaveAISettings: async input => {
+      record('SaveAISettings', [input])
+      setup.agent.settings = { ...input }
+    }
   }
 
   window.go = { main: { CalendarApp: calendarApp, AISyncApp: aiSyncApp } }
@@ -154,6 +170,7 @@ async function settleCall(page, name, expected = 1) {
 
 async function openSettings(page, tab) {
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  await page.getByRole('tab', { name: 'AI Sync', exact: true }).click()
   await page.getByRole('tab', { name: tab, exact: true }).click()
 }
 
@@ -171,11 +188,11 @@ test('Board and Month keep independent source preferences across page switches a
     const toolbar = page.locator('.ai-sync-button')
     const mailLink = page.getByRole('button', { name: 'Open source email for Plan the week' })
     const syncEmail = page.getByRole('button', { name: 'Sync email', exact: true })
-    const aiTab = page.getByRole('tab', { name: 'AI Sync', exact: true })
-    const components = page.getByRole('tab', { name: 'Components' })
+    const activity = page.getByRole('tab', { name: 'Activity', exact: true })
+    const configuration = page.getByRole('tab', { name: 'Configuration', exact: true })
     await page.locator('article[data-task-id="1"]').waitFor()
     assert.equal(await mailLink.count(), 0)
-    await openSettings(page, 'AI Sync')
+    await openSettings(page, 'Activity')
     assert.equal(await syncEmail.count(), 0)
     await closeSettings(page)
     await toolbar.click()
@@ -184,16 +201,16 @@ test('Board and Month keep independent source preferences across page switches a
       assert.equal(await countCalls(page, call), 0, 'disabled Board email: ' + call)
     }
 
-    await page.getByRole('button', { name: 'Manage sources', exact: true }).click()
+    await configuration.click()
     assert.equal(await sourceSwitch(page, 'Email').getAttribute('aria-checked'), 'false')
     assert.equal(await sourceSwitch(page, 'Codex conversations').getAttribute('aria-checked'), 'true')
     assert.equal(await sourceSwitch(page, 'Email', 'Month').getAttribute('aria-checked'), 'true')
     await sourceSwitch(page, 'Email').click()
-    await aiTab.click()
+    await activity.click()
     await syncEmail.waitFor()
-    await settleCall(page, 'GetAISyncSetup')
+    assert.equal(await countCalls(page, 'GetEmailAccount'), 0, 'switching a source on does not read its account form')
     assert.equal(await countCalls(page, 'StartAISync'), 0)
-    await components.click()
+    await configuration.click()
     await sourceSwitch(page, 'Codex conversations').click()
     await closeSettings(page)
     await mailLink.waitFor()
@@ -204,7 +221,7 @@ test('Board and Month keep independent source preferences across page switches a
     assert.equal(await countCalls(page, 'StartAISync'), 0)
     await syncEmail.click()
     await settleCall(page, 'StartAISync')
-    await components.click()
+    await configuration.click()
     await sourceSwitch(page, 'Email').click()
     await closeSettings(page)
     assert.equal(await toolbar.count(), 0)
@@ -212,18 +229,18 @@ test('Board and Month keep independent source preferences across page switches a
 
     await page.getByRole('button', { name: 'Month', exact: true }).click()
     await toolbar.waitFor()
-    await openSettings(page, 'AI Sync')
+    await openSettings(page, 'Activity')
     await syncEmail.waitFor()
     await page.locator('.conversation-panel').waitFor()
     assert.equal(await countCalls(page, 'StartConversationSync'), 1)
     assert.equal(await countCalls(page, 'StartAISync'), 1)
-    await components.click()
+    await configuration.click()
     await sourceSwitch(page, 'Codex conversations', 'Month').click()
     await closeSettings(page)
     await page.reload()
     await page.locator('article[data-task-id="1"]').waitFor()
     assert.equal(await toolbar.count(), 0, 'Board both-off survives reload')
-    await openSettings(page, 'Components')
+    await openSettings(page, 'Configuration')
     assert.equal(await sourceSwitch(page, 'Email').getAttribute('aria-checked'), 'false')
     assert.equal(await sourceSwitch(page, 'Codex conversations', 'Month').getAttribute('aria-checked'), 'false')
     assert.equal(await sourceSwitch(page, 'Email', 'Month').getAttribute('aria-checked'), 'true')
@@ -246,12 +263,12 @@ test('switching pages keeps an explicit run alive; disabling its originating sou
     await settleCall(page, 'StartConversationSync')
     await closeSettings(page)
     await page.getByRole('button', { name: 'Month', exact: true }).click()
-    await openSettings(page, 'AI Sync')
+    await openSettings(page, 'Activity')
     await page.getByRole('button', { name: 'Sync email', exact: true }).click()
     await settleCall(page, 'StartAISync')
     await closeSettings(page)
     await page.getByRole('button', { name: 'Board', exact: true }).click()
-    await openSettings(page, 'Components')
+    await openSettings(page, 'Configuration')
     assert.equal(await countCalls(page, 'CancelConversationSync'), 0)
     assert.equal(await countCalls(page, 'CancelAISync'), 0)
     await sourceSwitch(page, 'Codex conversations', 'Month').click()
@@ -262,4 +279,55 @@ test('switching pages keeps an explicit run alive; disabling its originating sou
     await sourceSwitch(page, 'Email', 'Month').click()
     await settleCall(page, 'CancelAISync')
   } finally { await browser.close() }
+})
+
+test('planning agent saves independently and the email form loads on demand', async () => {
+  const browser = await chromium.launch()
+  try {
+    const page = await browser.newPage()
+    page.setDefaultTimeout(7000)
+    await page.addInitScript(seedSyncSources)
+    await page.goto(server.resolvedUrls.local[0])
+    await openSettings(page, 'Configuration')
+    const config = page.getByRole('tab', { name: 'Configuration', exact: true })
+    const provider = page.getByRole('combobox', { name: 'Planning agent', exact: true })
+    const boardEmail = sourceSwitch(page, 'Email')
+    await settleCall(page, 'GetAIPreferences')
+    assert.equal(await boardEmail.getAttribute('aria-checked'), 'false')
+    await provider.selectOption('claude')
+    await page.locator('summary').filter({ hasText: 'Executable path' }).click()
+    await page.getByRole('textbox', { name: 'Agent executable path' }).fill('/custom/bin/claude')
+    await page.getByRole('button', { name: 'Save agent' }).click()
+    await settleCall(page, 'SaveAISettings')
+    const saved = await page.evaluate(() => window.syncCalls.find(call => call.name === 'SaveAISettings').args[0])
+    assert.equal(saved.provider, 'claude')
+    assert.equal(saved.claudePath, '/custom/bin/claude')
+    assert.equal(await config.getAttribute('aria-selected'), 'true')
+    assert.equal(await provider.inputValue(), 'claude')
+    for (const method of ['GetAISyncSetup', 'GetEmailAccount', 'SaveEmailAccount', 'TestEmailAccount', 'StartAISync', 'StartConversationSync']) {
+      assert.equal(await countCalls(page, method), 0, method)
+    }
+    await page.locator('summary').filter({ hasText: 'Email account' }).click()
+    await settleCall(page, 'GetEmailAccount')
+    const address = page.getByRole('textbox', { name: 'Email address', exact: true })
+    await page.waitForFunction(() => [...document.querySelectorAll('input')].some(input => input.value === 'inbox@example.test'))
+    assert.equal(await address.inputValue(), 'inbox@example.test')
+    const serverSettings = page.locator('summary').filter({ hasText: 'Server settings' })
+    assert.equal(await serverSettings.evaluate(summary => summary.parentElement.open), false)
+    await serverSettings.click()
+    assert.equal(await serverSettings.evaluate(summary => summary.parentElement.open), true)
+    assert.equal(await countCalls(page, 'TestEmailAccount'), 0)
+    assert.equal(await countCalls(page, 'SaveEmailAccount'), 0)
+    await page.getByRole('textbox', { name: 'Folder', exact: true }).fill('Planning')
+    await page.getByRole('button', { name: 'Save account', exact: true }).click()
+    await settleCall(page, 'SaveEmailAccount')
+    const account = await page.evaluate(() => window.syncCalls.find(call => call.name === 'SaveEmailAccount').args[0])
+    assert.equal(account.folder, 'Planning')
+    assert.equal(account.secret, '')
+    assert.equal(await countCalls(page, 'SaveAISettings'), 1)
+    assert.equal(await countCalls(page, 'StartAISync'), 0)
+    assert.equal(await config.getAttribute('aria-selected'), 'true')
+  } finally {
+    await browser.close()
+  }
 })

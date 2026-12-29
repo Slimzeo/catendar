@@ -1,11 +1,16 @@
 <script setup lang="ts">
 import type { EventEditField } from '@/types'
-import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, h, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { format } from 'date-fns'
-import { NButton, useMessage } from 'naive-ui'
+import { NButton, NModal, useMessage } from 'naive-ui'
 import MonthlyCalendar from './components/calendar/MonthlyCalendar.vue'
 import AppToolbar from './components/common/AppToolbar.vue'
 import DailyBoard from './components/board/DailyBoard.vue'
+import TrashDock from './components/board/TrashDock.vue'
+import WorkspaceDocks from './components/common/WorkspaceDocks.vue'
+import GraphWorkspace from './components/graph/GraphWorkspace.vue'
+import AiRunBox from './components/ai-sync/AiRunBox.vue'
+import AiQuickActions, { type AiQuickAction } from './components/ai-sync/AiQuickActions.vue'
 import DayEventsDrawer from './components/event/DayEventsDrawer.vue'
 import DeleteEventDialog from './components/event/DeleteEventDialog.vue'
 import { isPlainEscape, type ShortcutAction } from './shortcuts'
@@ -14,8 +19,8 @@ import { useCalendarStore, type CalendarView } from './stores/calendar'
 import { useConversationSyncStore } from './stores/conversationSync'
 import { useEventsStore } from './stores/events'
 import { useSyncSourcesStore } from './stores/syncSources'
-import { aiSyncApi } from './services/api'
-import type { AISyncStatus, CalendarEvent, EmailMessage, EventInput, EventPhase } from './types'
+import { aiSyncApi, organizeApi } from './services/api'
+import type { AISyncStatus, CalendarEvent, EmailMessage, EventInput, EventPhase, OrganizeStatus } from './types'
 
 const loadEventModal = () => import('./components/event/EventModal.vue')
 const loadSettingsModal = () => import('./components/settings/SettingsModal.vue')
@@ -31,6 +36,83 @@ const conversationStore = useConversationSyncStore()
 const message = useMessage()
 
 const toolbarMenuOpen = ref(false)
+const nativeMenu = ref(false)
+const quickActions = ref<InstanceType<typeof AiQuickActions> | null>(null)
+const showTrash = ref(false)
+const showIdeas = ref(false)
+const dockBusy = ref(false)
+const taskDragging = ref(false)
+type DockTarget = 'idea' | 'trash'
+const dockHover = ref<DockTarget | null>(null)
+const graphWorkspace = ref<InstanceType<typeof GraphWorkspace> | null>(null)
+
+function openTrash() {
+  showIdeas.value = false
+  showTrash.value = true
+  void eventsStore.fetchTrash()
+}
+
+function setTaskDrag(active: boolean) {
+  taskDragging.value = active
+  if (!active) dockHover.value = null
+}
+
+async function dockAction(change: () => Promise<void>) {
+  if (dockBusy.value) return
+  dockBusy.value = true
+  try {
+    await change()
+  } catch (error) {
+    message.error(errorMessage(error, 'Could not update the workspace'))
+  } finally {
+    dockBusy.value = false
+  }
+}
+
+function trashFeedback(id: number, canUndo: boolean) {
+  if (!canUndo) { message.success('Moved to Trash'); return }
+  const notice = message.success(() => [
+    'Moved to Trash · ',
+    h(NButton, { text: true, onClick: () => dockAction(async () => {
+      await eventsStore.restoreTaskFromTrash(id)
+      notice.destroy()
+    }) }, { default: () => 'Undo' })
+  ], { duration: 4500 })
+}
+
+function dropTask(target: DockTarget, id: number, sourceDay?: string, sourcePhase?: string) {
+  const day = calendarStore.focusedDate
+  const task = eventsStore.boardEventsForDay(day).find(card => card.id === id)
+  if (!task || (sourceDay && sourceDay !== day) || (sourcePhase && sourcePhase !== task.phase) || eventsStore.isMoving(id)) return
+  return dockAction(async () => {
+    if (target === 'trash') {
+      await eventsStore.moveTaskToTrash(id, day)
+      trashFeedback(id, day === format(new Date(), 'yyyy-MM-dd'))
+    } else {
+      await eventsStore.parkIdea(id, day)
+      message.success('Moved to Idea')
+    }
+  })
+}
+
+function createIdea(text: string, saved: () => void) {
+  return dockAction(async () => { await eventsStore.createIdea(text); saved() })
+}
+
+function restoreIdea(id: number) {
+  return dockAction(async () => {
+    await eventsStore.restoreIdea(id, calendarStore.focusedDate)
+    message.success('Added to the board')
+  })
+}
+
+function discardIdea(id: number) {
+  return dockAction(async () => {
+    await eventsStore.discardIdea(id)
+    trashFeedback(id, true)
+  })
+}
+
 const showEventModal = ref(false)
 const editingEvent = ref<CalendarEvent | null>(null)
 const defaultDate = ref('')
@@ -46,7 +128,8 @@ const pendingDelete = ref<CalendarEvent | null>(null)
 
 const showSettings = ref(false)
 const settingsModal = ref<InstanceType<typeof SettingsModal> | null>(null)
-const settingsTab = ref<'shortcuts' | 'ai-sync'>('shortcuts')
+type SettingsIntent = 'general' | 'ai-sync' | 'ai-config'
+const settingsTab = ref<SettingsIntent>('general')
 const showAISyncStatus = ref(false)
 const aiSyncStatus = ref<AISyncStatus>({
   state: 'idle',
@@ -77,6 +160,26 @@ const aiSyncCounts = computed(() => {
   return parts.join(' · ')
 })
 
+const showOrganize = ref(false)
+const organizeInstruction = ref('')
+const organizeStatus = ref<OrganizeStatus>({ state: 'idle', applied: 0 })
+const organizeError = ref('')
+const organizeNotice = ref('')
+const organizeRunning = computed(() => organizeStatus.value.state === 'running')
+const organizeStarting = ref(false)
+const organizeBusy = computed(() => organizeRunning.value || organizeStarting.value)
+const organizeRequestedDay = ref('')
+type OrganizeOrigin = 'button' | 'overflow' | 'menu' | 'launcher'
+const organizeOrigin = ref<OrganizeOrigin>('button')
+const organizeRunDay = computed(() => {
+  if (!organizeBusy.value) return ''
+  if (organizeStarting.value) return organizeRequestedDay.value
+  return organizeStatus.value.day || organizeRequestedDay.value
+})
+let organizePoller: ReturnType<typeof setInterval> | null = null
+let organizeStatusRequest = 0
+let organizeCancelRequested = false
+
 const showDayDrawer = ref(false)
 const selectedDayDate = ref('')
 const drawerSide = ref<'left' | 'right'>('left')
@@ -97,25 +200,24 @@ function openBoardFromDrawer(date: string) {
   calendarStore.setView('board')
 }
 
-function openSettings(tab: 'shortcuts' | 'ai-sync') {
+function openSettings(tab: SettingsIntent) {
   settingsTab.value = tab
   showSettings.value = true
-  if (tab === 'ai-sync' && sources.active.codex) void conversationStore.refresh({ activities: true })
 }
 
 async function openAISync() {
   if (!sources.active.codex && !sources.active.email) return
   openSettings('ai-sync')
-  // The toolbar is the explicit manual trigger. A click during a run only
+  // This manual action opens the sync settings. A click during a run only
   // reveals the current status; it never queues a second run.
   if (!sources.active.codex || conversationStore.running || conversationStore.starting) return
   await conversationStore.start()
 }
 
 function defaultCreateDate() {
-  return calendarStore.viewMode === 'board'
-    ? calendarStore.focusedDate
-    : format(new Date(), 'yyyy-MM-dd')
+  return calendarStore.viewMode === 'month'
+    ? format(new Date(), 'yyyy-MM-dd')
+    : calendarStore.focusedDate
 }
 
 function openCreateModal(date = defaultCreateDate(), phase: EventPhase = 'todo', title = '') {
@@ -125,7 +227,7 @@ function openCreateModal(date = defaultCreateDate(), phase: EventPhase = 'todo',
   defaultTitle.value = title
   defaultPhase.value = phase
   initialField.value = 'title'
-  modalVariant.value = calendarStore.viewMode === 'board' ? 'board' : 'calendar'
+  modalVariant.value = calendarStore.viewMode === 'month' ? 'calendar' : 'board'
   modalBoardDay.value = modalVariant.value === 'board' ? date : ''
   showEventModal.value = true
 }
@@ -140,7 +242,7 @@ function openEditModal(event: CalendarEvent, focus: EventEditField = 'title') {
   defaultDate.value = ''
   defaultTitle.value = ''
   initialField.value = focus
-  modalVariant.value = calendarStore.viewMode === 'board' ? 'board' : 'calendar'
+  modalVariant.value = calendarStore.viewMode === 'month' ? 'calendar' : 'board'
   modalBoardDay.value = modalVariant.value === 'board' ? calendarStore.focusedDate : ''
   showEventModal.value = true
 }
@@ -180,7 +282,7 @@ async function confirmDelete() {
   if (savingEvent.value || !pendingDelete.value) return
   const id = pendingDelete.value.id
   savingEvent.value = true
-  const task = calendarStore.viewMode === 'board'
+  const task = calendarStore.viewMode !== 'month'
   try {
     await eventsStore.deleteEvent(id)
     message.success(task ? 'Task deleted' : 'Event deleted')
@@ -207,7 +309,7 @@ async function startAISync() {
     message.error(detail)
     showAISyncStatus.value = false
     if (sources.active.email && /not configured|not available|not installed/i.test(detail)) {
-      openSettings('ai-sync')
+      openSettings('ai-config')
     }
   } finally {
     emailStarting.value = false
@@ -279,6 +381,137 @@ async function pollAISyncStatus() {
   }
 }
 
+function openOrganize(origin: OrganizeOrigin = 'button') {
+  if (calendarStore.viewMode === 'month' && !organizeBusy.value) return
+  if (!showOrganize.value) organizeOrigin.value = origin
+  showOrganize.value = true
+  if (organizeRunning.value) startOrganizePolling()
+}
+
+async function restoreOrganizeFocus() {
+  await nextTick()
+  if (organizeOrigin.value === 'launcher' && quickActions.value) {
+    quickActions.value.focusTrigger()
+    return
+  }
+  const preferred = organizeOrigin.value === 'overflow' ? '.overflow-button' : '.organize-button'
+  for (const selector of [preferred, '.organize-button', '.overflow-button', '.view-picker [aria-pressed="true"]']) {
+    const target = document.querySelector<HTMLButtonElement | HTMLSelectElement>(`header.toolbar ${selector}`)
+    if (target && !target.disabled && target.getClientRects().length > 0) {
+      target.focus({ preventScroll: true })
+      return
+    }
+  }
+}
+
+async function closeOrganize() {
+  if (!showOrganize.value) return
+  showOrganize.value = false
+  await restoreOrganizeFocus()
+}
+
+async function startOrganizeRun() {
+  if (organizeBusy.value) return
+  const instruction = organizeInstruction.value.trim()
+  if (!instruction) return
+  organizeError.value = ''
+  organizeNotice.value = ''
+  organizeCancelRequested = false
+  organizeRequestedDay.value = calendarStore.focusedDate
+  organizeStarting.value = true
+  try {
+    const status = await organizeApi.start(calendarStore.focusedDate, instruction)
+    organizeStatus.value = status
+    organizeStarting.value = false
+    if (organizeCancelRequested && status.state === 'running') {
+      organizeCancelRequested = false
+      await organizeApi.cancel()
+    }
+    if (status.state === 'running') {
+      startOrganizePolling()
+    } else {
+      await finishOrganize(status)
+    }
+  } catch (error) {
+    organizeStarting.value = false
+    organizeError.value = errorMessage(error, 'Could not start Organize')
+    message.error(organizeError.value)
+  }
+}
+
+async function cancelOrganizeRun() {
+  if (!organizeBusy.value) return
+  if (organizeStarting.value && !organizeRunning.value) organizeCancelRequested = true
+  try {
+    await organizeApi.cancel()
+  } catch (error) {
+    organizeError.value = errorMessage(error, 'Could not cancel Organize')
+    message.error(organizeError.value)
+  }
+}
+
+function startOrganizePolling() {
+  stopOrganizePolling()
+  organizePoller = setInterval(() => void pollOrganizeStatus(), 600)
+}
+
+function stopOrganizePolling() {
+  if (organizePoller) clearInterval(organizePoller)
+  organizePoller = null
+}
+
+async function pollOrganizeStatus() {
+  const request = ++organizeStatusRequest
+  try {
+    const status = await organizeApi.status()
+    if (request !== organizeStatusRequest) return
+    organizeStatus.value = status
+    if (status.state === 'running') {
+      if (!organizePoller) startOrganizePolling()
+      return
+    }
+    stopOrganizePolling()
+    await finishOrganize(status)
+  } catch (error) {
+    stopOrganizePolling()
+    organizeError.value = errorMessage(error, 'Could not read the Organize status')
+    message.error(organizeError.value)
+  }
+}
+
+async function finishOrganize(status: OrganizeStatus) {
+  await eventsStore.fetchEvents()
+  if (status.state === 'succeeded') {
+    const wasOpen = showOrganize.value
+    showOrganize.value = false
+    organizeInstruction.value = ''
+    organizeError.value = ''
+    organizeNotice.value = ''
+    message.success(status.applied ? 'Organized' : 'No changes needed')
+    if (wasOpen) await restoreOrganizeFocus()
+  } else if (status.state === 'cancelled') {
+    organizeNotice.value = 'Cancelled'
+    message.info('Cancelled')
+  } else if (status.state === 'failed') {
+    organizeError.value = status.message || 'Organize failed'
+    message.error(organizeError.value)
+  }
+}
+
+async function moveTaskToTrash(item: CalendarEvent) {
+  if (savingEvent.value) return
+  savingEvent.value = true
+  try {
+    await eventsStore.moveTaskToTrash(item.id, calendarStore.focusedDate)
+    showEventModal.value = false
+    message.success('Moved to Trash')
+  } catch (error) {
+    message.error(errorMessage(error, eventsStore.error || 'Could not move the task to Trash'))
+  } finally {
+    savingEvent.value = false
+  }
+}
+
 function errorMessage(error: unknown, fallback: string): string {
   if (error instanceof Error) return error.message
   if (typeof error === 'string' && error) return error
@@ -286,28 +519,88 @@ function errorMessage(error: unknown, fallback: string): string {
 }
 
 const editingOrDeleting = computed(() => showEventModal.value || !!pendingDelete.value)
-const otherDialogOpen = computed(() => showSettings.value || showEmailSource.value || showDayDrawer.value)
+const otherDialogOpen = computed(() => showSettings.value || showEmailSource.value || showDayDrawer.value || showTrash.value)
+const workspaceCommandsBlocked = computed(() => editingOrDeleting.value || otherDialogOpen.value || showOrganize.value || boardQuickActive.value)
+watch(workspaceCommandsBlocked, blocked => { if (blocked) showIdeas.value = false })
+watch(() => calendarStore.viewMode, () => { showIdeas.value = false; setTaskDrag(false) })
+let restoreSettingsLauncher = false
+
+let followingQuickSync = false
+watch(() => conversationStore.status.state, state => {
+  if (!followingQuickSync || state === 'running') return
+  followingQuickSync = false
+  if (showSettings.value) return
+  if (state === 'failed') message.error(conversationStore.status.message || 'Conversation sync failed')
+  if (state === 'succeeded') message.success('Conversations synced')
+  if (state === 'cancelled') message.info('Conversation sync cancelled')
+})
+
+async function handleQuickAction(action: AiQuickAction) {
+  if (action === 'organize') {
+    openOrganize('launcher')
+    return
+  }
+  if (action !== 'sync') {
+    restoreSettingsLauncher = true
+    openSettings(action === 'settings' ? 'ai-config' : 'ai-sync')
+    return
+  }
+  if (!sources.active.codex) {
+    await startAISync()
+    return
+  }
+  if (conversationStore.running || conversationStore.starting) return
+  await conversationStore.start()
+  followingQuickSync = conversationStore.running
+  if (conversationStore.error) message.error(conversationStore.error)
+  else if (conversationStore.status.state === 'failed') message.error(conversationStore.status.message || 'Conversation sync failed')
+  else if (conversationStore.running) message.info('Syncing conversations in the background')
+  else if (conversationStore.status.state === 'succeeded') message.success('Conversations synced')
+}
+watch(showSettings, async visible => {
+  if (visible || !restoreSettingsLauncher) return
+  restoreSettingsLauncher = false
+  await nextTick()
+  quickActions.value?.focusTrigger()
+}, { flush: 'post' })
+
 const repeatable = new Set<ShortcutAction>(['taskUp', 'taskDown', 'columnLeft', 'columnRight', 'previousDate', 'nextDate'])
 
 function wrapBoardTab(event: KeyboardEvent) {
   if (event.shiftKey || event.altKey || event.ctrlKey || event.metaKey || !(event.target instanceof HTMLElement)) return
+  const inLauncher = !!event.target.closest('.ai-quick-actions')
   const controls = event.target.closest('.board')?.querySelectorAll('button:enabled, input:enabled, a[href]')
-  if (!controls || controls[controls.length - 1] !== event.target) return
-  // Leaving the webview would lose the rest of a held Tab chord on the last card or empty column.
-  const toolbar = Array.from((event.currentTarget as HTMLElement).querySelectorAll<HTMLButtonElement>('.toolbar button:enabled'))
-    .find(button => button.getClientRects().length > 0)
-  if (toolbar) {
+  if (!inLauncher && (!controls || controls[controls.length - 1] !== event.target)) return
+  // Keep Tab chords inside the webview, including the final board control.
+  const idea = (event.currentTarget as HTMLElement).querySelector<HTMLButtonElement>('[data-workspace-drop="idea"]')
+  if (!inLauncher && idea) {
     event.preventDefault()
-    toolbar.focus()
+    idea.focus()
+    return
+  }
+  const first = Array.from((event.currentTarget as HTMLElement).querySelectorAll<HTMLElement>('.toolbar button:enabled, .toolbar select:enabled'))
+    .find(element => element.tabIndex >= 0 && element.getClientRects().length > 0)
+  if (first) {
+    event.preventDefault()
+    first.focus()
   }
 }
 
 function handleShortcut(action: ShortcutAction, event: KeyboardEvent, tabOrigin: EventTarget | null): boolean {
+  if (showIdeas.value) return false
+  if (showOrganize.value) {
+    if (action === 'dismiss' && isPlainEscape(event, !!tabOrigin)) {
+      closeOrganize()
+      return true
+    }
+    return false
+  }
   if (toolbarMenuOpen.value) return false
   if (otherDialogOpen.value) {
     if (action !== 'dismiss' || isPlainEscape(event, !!tabOrigin)) return false
     if (showSettings.value) return settingsModal.value?.dismiss() ?? false
     if (showEmailSource.value) showEmailSource.value = false
+    else if (showTrash.value) showTrash.value = false
     else showDayDrawer.value = false
     return true
   }
@@ -325,6 +618,7 @@ function handleShortcut(action: ShortcutAction, event: KeyboardEvent, tabOrigin:
     return true
   }
   const target = tabOrigin ?? event.target
+  if (target instanceof Element && target.closest('.ai-quick-actions, .view-picker, .workspace-docks')) return false
   if (boardQuickActive.value && target instanceof Element && target.closest('.quick-add')) {
     if (action !== 'dismiss') return false
     board.value?.cancelQuickAdd()
@@ -398,6 +692,7 @@ watch([isAISyncing, () => sources.allowsRun('email', emailRunOrigin.value)], ([a
 
 onMounted(() => {
   eventsStore.fetchEvents()
+  void eventsStore.fetchIdeas()
   requestAnimationFrame(() => {
     void loadEventModal()
   })
@@ -409,6 +704,7 @@ onMounted(() => {
 
 onUnmounted(() => {
   stopAISyncPolling()
+  stopOrganizePolling()
   conversationStore.stopPolling()
   if (modalPreloadTimer) clearTimeout(modalPreloadTimer)
 })
@@ -419,9 +715,15 @@ onUnmounted(() => {
     <app-toolbar
       :conversation-state="conversationStore.status.state"
       :conversation-pending="conversationStore.pendingCount"
+      :organize-busy="organizeBusy"
+      :organize-day="organizeRunDay"
+      :commands-blocked="workspaceCommandsBlocked"
+      @native-menu="nativeMenu = $event"
+      @trash="openTrash"
       @create="openCreateModal()"
+      @organize="openOrganize"
       @ai-sync="openAISync"
-      @settings="openSettings('shortcuts')"
+      @settings="openSettings('general')"
       @menu-open="toolbarMenuOpen = $event"
     />
 
@@ -443,14 +745,14 @@ onUnmounted(() => {
           <span v-else-if="aiSyncStatus.state === 'succeeded'">{{ aiSyncCounts }}</span>
         </div>
         <n-button v-if="isAISyncing" text size="small" @click="cancelAISync">Cancel</n-button>
-        <n-button v-else-if="aiSyncStatus.state === 'failed'" text size="small" @click="openSettings('ai-sync')">
+        <n-button v-else-if="aiSyncStatus.state === 'failed'" text size="small" @click="openSettings('ai-config')">
           Settings
         </n-button>
         <n-button v-if="!isAISyncing" text size="small" aria-label="Dismiss" @click="showAISyncStatus = false">×</n-button>
       </div>
     </transition>
 
-    <div class="calendar-area">
+    <div class="calendar-area" :class="{ 'task-dragging': taskDragging }">
       <div
         v-if="eventsStore.loading"
         class="loading-line"
@@ -468,19 +770,85 @@ onUnmounted(() => {
       <daily-board
         v-if="calendarStore.viewMode === 'board'"
         ref="board"
+        class="workspace-view"
+        @task-drag="setTaskDrag"
         @edit="openEditModal"
         @request-delete="requestDelete"
         @create-details="openCreateDetails"
         @open-email="openSourceEmail"
         @quick-state="boardQuickActive = $event"
       />
+      <graph-workspace
+        v-else-if="calendarStore.viewMode === 'graph'"
+        ref="graphWorkspace"
+        class="workspace-view"
+        @task-drag="setTaskDrag"
+        @dock-hover="dockHover = $event"
+        @dock-drop="dropTask"
+        :suspend-orbit="editingOrDeleting || otherDialogOpen || showOrganize"
+        @edit="openEditModal"
+      />
       <monthly-calendar
         v-else
+        class="workspace-view"
         @show-day="openDayDrawer"
         @create="openCreateModal"
         @edit="openEditModal"
       />
+
+      <workspace-docks
+        v-if="!workspaceCommandsBlocked"
+        v-model:open="showIdeas"
+        :view-mode="calendarStore.viewMode"
+        :dragging="taskDragging"
+        :hover-target="dockHover"
+        :ideas="eventsStore.ideas"
+        :busy="dockBusy"
+        @drop-task="dropTask"
+        @show-trash="openTrash"
+        @create-idea="createIdea"
+        @restore-idea="restoreIdea"
+        @discard-idea="discardIdea"
+      />
+      <ai-quick-actions
+        v-if="nativeMenu && !workspaceCommandsBlocked && !showIdeas"
+        :key="calendarStore.viewMode"
+        ref="quickActions"
+        :class="{ month: calendarStore.viewMode === 'month' }"
+        :organize-enabled="calendarStore.viewMode !== 'month' || organizeBusy"
+        :organize-busy="organizeBusy"
+        :organize-day="organizeRunDay"
+        :codex-enabled="sources.active.codex"
+        :email-enabled="sources.active.email"
+        :pending="conversationStore.pendingCount"
+        :syncing="sources.active.codex ? conversationStore.running || conversationStore.starting : emailStarting || isAISyncing"
+        @action="handleQuickAction"
+      />
+
+      <ai-run-box
+        :show="showOrganize"
+        :instruction="organizeInstruction"
+        :running="organizeBusy"
+        :error="organizeError"
+        :notice="organizeNotice"
+        :day="organizeRunDay"
+        @update:instruction="organizeInstruction = $event"
+        @send="startOrganizeRun"
+        @cancel="cancelOrganizeRun"
+        @close="closeOrganize"
+      />
     </div>
+
+    <n-modal
+      v-model:show="showTrash"
+      preset="card"
+      title="Trash"
+      role="dialog"
+      aria-label="Trash"
+      :style="{ width: 'min(420px, calc(100vw - 32px))' }"
+    >
+      <trash-dock :items="eventsStore.trash" variant="dialog" @restored="graphWorkspace?.fitAfterRestore()" />
+    </n-modal>
 
     <day-events-drawer
       v-model:show="showDayDrawer"
@@ -508,12 +876,13 @@ onUnmounted(() => {
       @open-email="openSourceEmail"
       @save="handleSave"
       @request-delete="requestDelete"
+      @move-to-trash="moveTaskToTrash"
     />
 
     <delete-event-dialog
       v-if="pendingDelete"
       :title="pendingDelete.title"
-      :kind="calendarStore.viewMode === 'board' ? 'task' : 'event'"
+      :kind="calendarStore.viewMode === 'month' ? 'event' : 'task'"
       :busy="savingEvent"
       @cancel="cancelDelete"
       @confirm="confirmDelete"
@@ -557,6 +926,14 @@ onUnmounted(() => {
   flex: 1;
   min-height: 0;
   flex-direction: column;
+}
+
+.calendar-area.task-dragging > .ai-quick-actions, .calendar-area:has(.orbit-detail, .workspace-docks.is-dragging) > .ai-quick-actions {
+  display: none;
+}
+
+.calendar-area :deep(.column:is([data-phase="todo"], [data-phase="done"]) .card-list:has(article)) {
+  padding-bottom: 54px;
 }
 
 .ai-sync-status {
@@ -626,6 +1003,14 @@ onUnmounted(() => {
   transform: translateY(-7px);
 }
 
+@media (prefers-reduced-motion: no-preference) {
+  .workspace-view { animation: workspace-arrive var(--motion-normal) var(--ease-out); }
+}
+@keyframes workspace-arrive {
+  from { opacity: .92; transform: translateY(3px); }
+  to { opacity: 1; transform: none; }
+}
+
 .loading-line {
   position: absolute;
   inset: 0 0 auto;
@@ -633,6 +1018,8 @@ onUnmounted(() => {
   height: 2px;
   overflow: hidden;
   background: var(--primary-muted);
+  /* Local reads usually finish before a loading indicator is useful. */
+  animation: reveal-loading 0s 140ms backwards;
 }
 
 .loading-line::after {
@@ -683,6 +1070,10 @@ onUnmounted(() => {
 @keyframes loading {
   from { transform: translateX(-110%); }
   to { transform: translateX(330%); }
+}
+@keyframes reveal-loading {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 
 @keyframes sync-pulse {

@@ -12,12 +12,14 @@ import { useSyncSourcesStore } from '@/stores/syncSources'
 import { sourceEmailUrl } from '@/utils/description'
 import EventDescription from '@/components/event/EventDescription.vue'
 import ColumnColorPicker from '@/components/board/ColumnColorPicker.vue'
+import { useCardMotion } from './useCardMotion'
 
 const emit = defineEmits<{
   (event: 'edit', calendarEvent: CalendarEvent, focus?: EventEditField): void
   (event: 'request-delete', calendarEvent: CalendarEvent): void
   (event: 'create-details', phase: EventPhase, title: string): void
   (event: 'open-email', sourceURL: string): void
+  (event: 'task-drag', active: boolean): void
   (event: 'quick-state', active: boolean): void
 }>()
 
@@ -36,8 +38,12 @@ const columns = computed(() => eventPhases.map(phase => ({
 })))
 
 const boardRef = ref<HTMLElement | null>(null)
+const settleCardMotion = useCardMotion(boardRef, selectedDate, columns)
 const activePhase = ref<EventPhase>('todo')
-const selectedId = ref<number | null>(null)
+const selectedId = computed({
+  get: () => eventsStore.selectedTaskId,
+  set: (value: number | null) => { eventsStore.selectedTaskId = value }
+})
 const selectedEvent = computed(() => {
   const id = selectedId.value
   if (id == null) return null
@@ -146,6 +152,11 @@ watch(
   { flush: 'post', immediate: true }
 )
 
+watch(dayEvents, events => {
+  if (draggingId.value !== null && !events.some(task =>
+    task.id === draggingId.value && task.phase === draggedPhase.value)) endDrag()
+})
+
 watch(selectedId, id => {
   if (pickerPointerActive) return
   if (openPhaseId.value !== id) openPhaseId.value = null
@@ -167,6 +178,7 @@ onBeforeUnmount(() => {
   document.removeEventListener('pointerup', resetPickerPointer, true)
   document.removeEventListener('pointercancel', resetPickerPointer, true)
   window.removeEventListener('blur', resetPickerPointer)
+  endDrag()
   emit('quick-state', false)
   phaseMoveToken += 1
 })
@@ -299,6 +311,7 @@ function startDrag(event: DragEvent, calendarEvent: CalendarEvent) {
     event.preventDefault()
     return
   }
+  settleCardMotion()
   openPhaseId.value = null
   selectEvent(calendarEvent)
   draggingId.value = calendarEvent.id
@@ -306,10 +319,13 @@ function startDrag(event: DragEvent, calendarEvent: CalendarEvent) {
   dragTarget.value = null
   dropInsertion.value = null
   dragEndedAt = -Infinity
+  emit('task-drag', true)
   if (event.dataTransfer) {
     event.dataTransfer.effectAllowed = 'move'
     event.dataTransfer.setData('text/plain', String(calendarEvent.id))
     event.dataTransfer.setData('application/x-catendar-task', String(calendarEvent.id))
+    event.dataTransfer.setData('application/x-catendar-task-day', selectedDate.value)
+    event.dataTransfer.setData('application/x-catendar-task-phase', calendarEvent.phase)
     if (event.currentTarget instanceof HTMLElement) {
       event.dataTransfer.setDragImage(event.currentTarget, 16, 16)
     }
@@ -317,7 +333,10 @@ function startDrag(event: DragEvent, calendarEvent: CalendarEvent) {
 }
 
 function endDrag() {
-  if (draggingId.value != null) dragEndedAt = performance.now()
+  if (draggingId.value != null) {
+    dragEndedAt = performance.now()
+    emit('task-drag', false)
+  }
   draggingId.value = null
   draggedPhase.value = null
   dragTarget.value = null
@@ -340,18 +359,24 @@ function resolveInsertion(phase: EventPhase, event: DragEvent) {
   const list = column.querySelector<HTMLElement>('.card-list')
   if (!list || !(event.target instanceof Node) || !list.contains(event.target)) return null
 
-  let beforeId = 0
-  let boundary = list.getBoundingClientRect().top
-  for (const card of list.querySelectorAll<HTMLElement>('article[data-task-id]')) {
-    const rect = card.getBoundingClientRect()
-    if (event.clientY < rect.top + rect.height / 2) {
-      beforeId = Number(card.dataset.taskId)
-      boundary = rect.top - 3
-      break
-    }
-    boundary = rect.bottom + 2
+  const cards = list.querySelectorAll<HTMLElement>('article[data-task-id]')
+  if (!cards.length) return null
+  // Card midpoints are ordered. Only measure the path to the pointer's slot,
+  // even when a column contains hundreds of tasks.
+  let low = 0
+  let high = cards.length
+  while (low < high) {
+    const middle = Math.floor((low + high) / 2)
+    const rect = cards[middle].getBoundingClientRect()
+    if (event.clientY < rect.top + rect.height / 2) high = middle
+    else low = middle + 1
   }
+  const nextCard = cards[low]
+  const beforeId = nextCard ? Number(nextCard.dataset.taskId) : 0
   if (!reorderChangesOrder(eventsForPhase(phase), draggingId.value, beforeId)) return null
+  const boundary = nextCard
+    ? nextCard.getBoundingClientRect().top - 3
+    : cards[cards.length - 1].getBoundingClientRect().bottom + 2
   return { phase, beforeId, top: Math.max(0, boundary - list.getBoundingClientRect().top + list.scrollTop) }
 }
 
@@ -386,7 +411,11 @@ function onColumnDragOver(phase: EventPhase, event: DragEvent) {
     dragTarget.value = phase
     return
   }
-  dropInsertion.value = resolveInsertion(phase, event)
+  const next = resolveInsertion(phase, event)
+  const current = dropInsertion.value
+  if (current?.beforeId !== next?.beforeId || current?.phase !== next?.phase || current?.top !== next?.top) {
+    dropInsertion.value = next
+  }
   dragTarget.value = null
 }
 
@@ -468,6 +497,10 @@ async function moveEvent(calendarEvent: CalendarEvent, phase: EventPhase) {
     const detail = error instanceof Error ? error.message : 'Could not move the task'
     message.error(detail)
   }
+}
+
+function blockerCount(calendarEvent: CalendarEvent): number {
+  return eventsStore.blockersFor(calendarEvent.id).length
 }
 
 function openEvent(calendarEvent: CalendarEvent) {
@@ -892,6 +925,7 @@ defineExpose({
           :class="{
             done: calendarEvent.phase === 'done',
             dragging: draggingId === calendarEvent.id,
+            next: calendarEvent.id === eventsStore.nextReadyId,
             'no-meta': !hasMeta(calendarEvent)
           }"
           :style="cardStyle(calendarEvent, column.phase, index, column.events.length)"
@@ -913,6 +947,20 @@ defineExpose({
               @click.stop="openEvent(calendarEvent)"
             >{{ calendarEvent.title }}</button>
           </h3>
+          <div
+            v-if="calendarEvent.phase !== 'done' && blockerCount(calendarEvent) > 0"
+            class="card-badge blocked"
+          >
+            <svg viewBox="0 0 20 20" aria-hidden="true">
+              <rect x="4.5" y="8.5" width="11" height="8" rx="2" />
+              <path d="M6.5 8.5V6a3.5 3.5 0 0 1 7 0v2.5" />
+            </svg>
+            Blocked by {{ blockerCount(calendarEvent) }}
+          </div>
+          <div
+            v-else-if="calendarEvent.id === eventsStore.nextReadyId"
+            class="card-badge ready"
+          >Ready · next</div>
           <p v-if="calendarEvent.phase === 'done' && calendarEvent.result" class="card-result">
             {{ calendarEvent.result }}
           </p>
@@ -1010,7 +1058,7 @@ defineExpose({
         <div
           v-if="dropInsertion && dropInsertion.phase === column.phase"
           class="drop-line"
-          :style="{ top: `${dropInsertion?.top ?? 0}px` }"
+          :style="{ transform: `translateY(${dropInsertion.top}px)` }"
           aria-hidden="true"
         />
 
@@ -1069,6 +1117,7 @@ defineExpose({
           <p v-if="quickError" class="quick-error" role="alert">{{ quickError }}</p>
         </form>
       </div>
+
     </section>
   </main>
 </template>
@@ -1222,6 +1271,8 @@ defineExpose({
 
 .drop-line {
   position: absolute;
+  top: 0;
+  transition: transform var(--motion-fast) var(--ease-out);
   right: 8px;
   left: 8px;
   z-index: 4;
@@ -1257,6 +1308,39 @@ defineExpose({
   border-color: var(--border-strong);
 }
 
+.card.next {
+  box-shadow: inset 2px 0 0 var(--primary-color), var(--shadow-sm);
+}
+
+.card-badge {
+  display: inline-flex;
+  margin-top: 3px;
+  align-items: center;
+  gap: 4px;
+  color: var(--text-tertiary);
+  font-size: 10.5px;
+  line-height: 1.4;
+}
+
+.card-badge svg {
+  width: 11px;
+  height: 11px;
+  flex: 0 0 auto;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.6;
+}
+
+.card-badge.ready {
+  padding: 0 6px;
+  border-radius: 4px;
+  background: var(--primary-muted);
+  color: var(--primary-color);
+  font-weight: 550;
+}
+
 .card[data-selected='true'] {
   border-color: color-mix(in srgb, var(--primary-color) 52%, var(--border-soft));
   box-shadow: var(--shadow-sm);
@@ -1264,6 +1348,10 @@ defineExpose({
 
 .card[data-selected='true']:hover {
   border-color: var(--primary-color);
+}
+
+.card[data-selected='true'].next {
+  box-shadow: inset 2px 0 0 var(--primary-color), 0 0 0 1px color-mix(in srgb, var(--primary-color) 52%, var(--border-soft));
 }
 
 .edit-title {
@@ -1681,6 +1769,15 @@ defineExpose({
   overflow: hidden;
   clip: rect(0 0 0 0);
   white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .phase-picker, .quick-add {
+    animation: board-control-in var(--motion-fast) var(--ease-out);
+  }
+  @keyframes board-control-in {
+    from { transform: translateY(-3px); opacity: .88; }
+  }
 }
 
 @media (max-width: 860px) {

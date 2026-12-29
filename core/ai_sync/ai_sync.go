@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"strings"
 	"sync"
 	"time"
@@ -47,16 +48,23 @@ type Status struct {
 }
 
 type Service struct {
-	db             *sql.DB
-	email          *email.Service
-	calendar       *calendar.Service
-	executablePath string
-	runner         agent.Runner
+	db                 *sql.DB
+	email              *email.Service
+	calendar           *calendar.Service
+	executablePath     string
+	runner             agent.Runner
+	orbitPreviewAssets fs.FS
 
 	mu     sync.RWMutex
 	status Status
 	cancel context.CancelFunc
 	done   chan struct{}
+
+	organizeMu     sync.Mutex
+	organize       OrganizeStatus
+	organizeCancel context.CancelFunc
+	organizeDone   chan struct{}
+	organizeClosed bool
 }
 
 type runState struct {
@@ -87,6 +95,7 @@ func NewService(
 		calendar:       calendarService,
 		executablePath: executablePath,
 		status:         Status{State: StateIdle},
+		organize:       OrganizeStatus{State: StateIdle},
 	}
 }
 
@@ -147,6 +156,21 @@ func (s *Service) Shutdown() {
 	if done != nil {
 		select {
 		case <-done:
+		case <-time.After(5 * time.Second):
+		}
+	}
+
+	s.organizeMu.Lock()
+	s.organizeClosed = true
+	organizeCancel := s.organizeCancel
+	organizeDone := s.organizeDone
+	s.organizeMu.Unlock()
+	if organizeCancel != nil {
+		organizeCancel()
+	}
+	if organizeDone != nil {
+		select {
+		case <-organizeDone:
 		case <-time.After(5 * time.Second):
 		}
 	}
@@ -426,8 +450,12 @@ func newRunID() (string, error) {
 }
 
 func providerLabel(provider agent.Provider) string {
-	if provider == agent.ProviderClaude {
+	switch provider {
+	case agent.ProviderClaude:
 		return "Claude Code"
+	case agent.ProviderDsh:
+		return "dsh"
+	default:
+		return "Codex"
 	}
-	return "Codex"
 }

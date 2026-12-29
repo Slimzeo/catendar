@@ -1,0 +1,15 @@
+body {
+  margin: 0;
+  font-family: system-ui, "PingFang SC", sans-serif;
+}
+
+#catendar-orbit-preview {
+  max-width: 1240px;
+  margin-inline: auto;
+}
+
+#catendar-orbit-preview *,
+#catendar-orbit-preview *::before,
+#catendar-orbit-preview *::after {
+  box-sizing: border-box;
+}

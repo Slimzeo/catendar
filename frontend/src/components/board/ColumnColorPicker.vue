@@ -103,4 +103,11 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', closeWhenOutsi
   box-shadow: var(--shadow-md);
 }
 
+@media (prefers-reduced-motion: no-preference) {
+  .column-color-popover { animation: palette-in var(--motion-fast) var(--ease-out); }
+  @keyframes palette-in {
+    from { transform: translateY(-3px); opacity: .9; }
+  }
+}
+
 </style>

@@ -8,7 +8,21 @@ export function DeleteEvent(arg1:number):Promise<void>;
 
 export function GetBoardEvents(arg1:string):Promise<Array<calendar.Event>>;
 
+export function AddTaskDependency(arg1:number,arg2:number):Promise<calendar.TaskDependency>;
+
 export function GetEvents(arg1:string,arg2:string):Promise<Array<calendar.Event>>;
+
+export function GetTaskGraph(arg1:string):Promise<calendar.TaskGraph>;
+
+export function GetTrash():Promise<Array<calendar.TrashItem>>;
+
+export function MoveTaskToTrash(arg1:number,arg2:string):Promise<calendar.TrashItem>;
+
+export function RemoveTaskDependency(arg1:number,arg2:number):Promise<void>;
+
+export function RestoreTaskFromTrash(arg1:number):Promise<calendar.Event>;
+
+export function SaveGraphPositions(arg1:string,arg2:Array<calendar.TaskPosition>):Promise<void>;
 
 export function ReorderBoardEvent(arg1:string,arg2:string,arg3:number,arg4:number):Promise<void>;
 
@@ -17,3 +31,13 @@ export function SetBoardEventPhase(arg1:number,arg2:string,arg3:string):Promise<
 export function SetEventPhase(arg1:number,arg2:string):Promise<calendar.Event>;
 
 export function UpdateEvent(arg1:number,arg2:calendar.EventInput):Promise<calendar.Event>;
+
+export function GetIdeas():Promise<Array<calendar.Event>>;
+
+export function CreateIdea(arg1:string):Promise<calendar.Event>;
+
+export function MoveTaskToIdeas(arg1:number,arg2:string):Promise<calendar.Event>;
+
+export function RestoreIdeaToBoard(arg1:number,arg2:string):Promise<calendar.Event>;
+
+export function MoveIdeaToTrash(arg1:number):Promise<calendar.TrashItem>;

@@ -35,13 +35,12 @@ const innerStyle = computed<Record<string, string | number>>(() => ({
 }))
 
 const zoomLabel = computed(() => `${Math.round(zoomLevel.value * 100)}%`)
-const monthDirection = ref<'forward' | 'backward'>('forward')
-const monthTransitionName = computed(() => `month-${monthDirection.value}`)
+const monthDirection = ref<'forward' | 'backward'>()
 
 watch(
-  () => calendarStore.currentDate.getTime(),
-  (nextDate, previousDate) => {
-    monthDirection.value = nextDate >= previousDate ? 'forward' : 'backward'
+  () => calendarStore.currentMonth,
+  (month, previousMonth) => {
+    monthDirection.value = month > previousMonth ? 'forward' : 'backward'
   }
 )
 
@@ -130,20 +129,18 @@ function resetZoom() {
             </div>
           </div>
 
-          <transition :name="monthTransitionName">
-            <div :key="calendarStore.currentMonth" class="calendar-grid">
-              <template v-for="week in calendarStore.weeks" :key="week[0].date.getTime()">
-                <calendar-cell
-                  v-for="day in week"
-                  :key="day.date.getTime()"
-                  :day="day"
-                  @show-day="date => emit('showDay', date)"
-                  @create="date => emit('create', date)"
-                  @edit="event => emit('edit', event)"
-                />
-              </template>
-            </div>
-          </transition>
+          <div :key="calendarStore.currentMonth" class="calendar-grid" :data-direction="monthDirection">
+            <template v-for="week in calendarStore.weeks" :key="week[0].date.getTime()">
+              <calendar-cell
+                v-for="day in week"
+                :key="day.date.getTime()"
+                :day="day"
+                @show-day="date => emit('showDay', date)"
+                @create="date => emit('create', date)"
+                @edit="event => emit('edit', event)"
+              />
+            </template>
+          </div>
         </div>
       </div>
     </div>
@@ -248,29 +245,23 @@ function resetZoom() {
   grid-template-rows: repeat(var(--week-count), minmax(88px, 1fr));
 }
 
-.month-forward-enter-active,
-.month-forward-leave-active,
-.month-backward-enter-active,
-.month-backward-leave-active {
-  transition: opacity 160ms ease, transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
-  will-change: opacity, transform;
-}
+@media (prefers-reduced-motion: no-preference) {
+  .calendar-grid[data-direction] {
+    --month-offset: 10px;
+    animation: turn-month var(--motion-normal) var(--ease-out);
+  }
 
-.month-forward-enter-from,
-.month-backward-leave-to {
-  opacity: 0;
-  transform: translateX(22px);
-}
+  .calendar-grid[data-direction='backward'] { --month-offset: -10px; }
 
-.month-forward-leave-to,
-.month-backward-enter-from {
-  opacity: 0;
-  transform: translateX(-22px);
+  @keyframes turn-month {
+    from { transform: translateX(var(--month-offset)); opacity: .94; }
+  }
 }
 
 .zoom-controls {
   position: absolute;
-  right: 14px;
+  right: 50%;
+  transform: translateX(50%);
   bottom: 14px;
   z-index: 4;
   display: flex;
@@ -342,7 +333,6 @@ function resetZoom() {
   }
 
   .zoom-controls {
-    right: 8px;
     bottom: 8px;
   }
 }

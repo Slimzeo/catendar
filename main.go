@@ -19,6 +19,9 @@ import (
 
 var appCtx context.Context
 
+// DesktopMenu connects the macOS application menu to the active workspace.
+type DesktopMenu struct{}
+
 //go:embed all:frontend/dist
 var frontendAssets embed.FS
 
@@ -39,6 +42,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("Failed to initialize catendar Core: %v", err)
 	}
+	backend.AISync.SetOrbitPreviewAssets(frontendAssets)
 	calendarApp := NewCalendarApp(backend.Calendar)
 	aiSyncApp := NewAISyncApp(backend.Email, backend.AISync, backend.Conversations)
 	var shutdownOnce sync.Once
@@ -79,6 +83,7 @@ func main() {
 		Bind: []interface{}{
 			calendarApp,
 			aiSyncApp,
+			&DesktopMenu{},
 		},
 	})
 	if err != nil {

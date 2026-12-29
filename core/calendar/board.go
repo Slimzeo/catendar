@@ -38,6 +38,45 @@ const boardSchema = `
 		PRIMARY KEY (phase, day, event_id),
 		UNIQUE (phase, day, position)
 	);
+	CREATE TABLE IF NOT EXISTS task_edges (
+		prerequisite_id INTEGER NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+		dependent_id INTEGER NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+		created_at DATETIME NOT NULL,
+		PRIMARY KEY (prerequisite_id, dependent_id),
+		CHECK (prerequisite_id <> dependent_id)
+	);
+	CREATE INDEX IF NOT EXISTS idx_task_edges_dependent ON task_edges(dependent_id);
+	CREATE TABLE IF NOT EXISTS task_trash (
+		event_id INTEGER PRIMARY KEY REFERENCES events(id) ON DELETE CASCADE,
+		discarded_at DATETIME NOT NULL,
+		discarded_day TEXT NOT NULL,
+		original_day TEXT NOT NULL,
+		original_phase TEXT NOT NULL
+	);
+	CREATE INDEX IF NOT EXISTS idx_task_trash_discarded_day ON task_trash(discarded_day);
+	CREATE TABLE IF NOT EXISTS task_ideas (
+		id INTEGER PRIMARY KEY,
+		event_id INTEGER NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+		from_day TEXT NOT NULL,
+		return_day TEXT,
+		source_day TEXT NOT NULL
+	);
+	CREATE UNIQUE INDEX IF NOT EXISTS idx_one_open_idea ON task_ideas(event_id) WHERE return_day IS NULL;
+	CREATE INDEX IF NOT EXISTS idx_idea_period ON task_ideas(event_id, from_day, return_day);
+	CREATE TABLE IF NOT EXISTS graph_positions (
+		event_id INTEGER NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+		day TEXT NOT NULL,
+		x REAL NOT NULL,
+		y REAL NOT NULL,
+		updated_at DATETIME NOT NULL,
+		PRIMARY KEY (event_id, day)
+	);
+	CREATE TABLE IF NOT EXISTS graph_orbit_views (
+		day TEXT NOT NULL,
+		revision INTEGER NOT NULL,
+		view_json TEXT NOT NULL,
+		PRIMARY KEY (day, revision)
+	);
 `
 
 const eventFields = `title, start, end, color, all_day, description, result,
@@ -197,6 +236,10 @@ const boardSelect = `
 	) AS visible
 	WHERE NOT EXISTS (SELECT 1 FROM board_consolidations m
 		WHERE m.event_id = visible.id AND m.from_day <= ?1)
+	AND NOT EXISTS (SELECT 1 FROM task_trash t
+		WHERE t.event_id = visible.id AND t.discarded_day <= ?1)
+	AND NOT EXISTS (SELECT 1 FROM task_ideas i WHERE i.event_id = visible.id
+		AND i.from_day <= ?1 AND (i.return_day IS NULL OR ?1 < i.return_day))
 `
 
 func (s *Service) GetBoardEvents(ctx context.Context, day string) ([]Event, error) {
@@ -204,7 +247,11 @@ func (s *Service) GetBoardEvents(ctx context.Context, day string) ([]Event, erro
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, "SELECT v.*"+rankedBoardFrom+byBoardPriority, day, s.now().Format(dateLayout))
+	return readRankedBoard(ctx, s.db, day, s.now().Format(dateLayout))
+}
+
+func readRankedBoard(ctx context.Context, queryer dependencyQueryer, day, today string) ([]Event, error) {
+	rows, err := queryer.QueryContext(ctx, "SELECT v.*"+rankedBoardFrom+byBoardPriority, day, today)
 	if err != nil {
 		return nil, fmt.Errorf("read daily board: %w", err)
 	}
@@ -318,6 +365,9 @@ func changeEventTx(ctx context.Context, tx *sql.Tx, id int64, boardDay string, n
 			return Event{}, err
 		}
 	}
+	if err := checkNotParked(ctx, tx, id); err != nil {
+		return Event{}, err
+	}
 	current, err := eventByID(ctx, tx, id)
 	if err != nil {
 		return Event{}, err
@@ -381,13 +431,17 @@ func changeEventTx(ctx context.Context, tx *sql.Tx, id int64, boardDay string, n
 	if err != nil {
 		return Event{}, err
 	}
+	return updated, updateCanonicalEvent(ctx, tx, updated)
+}
+
+func updateCanonicalEvent(ctx context.Context, tx *sql.Tx, updated Event) error {
 	registrations, err := encodeRegistrations(updated.Registrations)
 	if err != nil {
-		return Event{}, err
+		return err
 	}
 	_, err = tx.ExecContext(ctx, `UPDATE events SET title=?, start=?, end=?, color=?, all_day=?,
 		description=?, result=?, bold=?, phase=?, deadline=?, registrations=?, updated_at=? WHERE id=?`,
 		updated.Title, updated.Start, updated.End, updated.Color, updated.AllDay, updated.Description,
-		updated.Result, updated.Bold, updated.Phase, updated.Deadline, registrations, now, id)
-	return updated, err
+		updated.Result, updated.Bold, updated.Phase, updated.Deadline, registrations, updated.UpdatedAt, updated.ID)
+	return err
 }

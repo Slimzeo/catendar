@@ -12,6 +12,7 @@ after(async () => {
 })
 
 function seedBoard() {
+  localStorage.setItem('catendar-home-view', 'board')
   const now = new Date()
   const day = [now.getFullYear(), String(now.getMonth() + 1).padStart(2, '0'), String(now.getDate()).padStart(2, '0')].join('-')
   const rows = [1, 2, 3].map(id => ({
@@ -139,6 +140,7 @@ for (const engine of [webkit, chromium]) {
       const page = await browser.newPage({ timezoneId: 'Asia/Singapore' })
       await page.clock.install({ time: new Date('2026-01-31T23:50:00+08:00') })
       await page.addInitScript(() => {
+        localStorage.setItem('catendar-home-view', 'board')
         const card = { id: 42, title: 'Prepare agenda', start: '2026-01-03T00:00:00',
           allDay: true, phase: 'progressing', description: '', color: '#7663b5' }
         const today = '2026-02-01'

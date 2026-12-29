@@ -29,6 +29,7 @@ export namespace ai_sync {
 	    provider: string;
 	    codexPath: string;
 	    claudePath: string;
+	    dshPath: string;
 
 	    static createFrom(source: any = {}) {
 	        return new Settings(source);
@@ -39,8 +40,54 @@ export namespace ai_sync {
 	        this.provider = source["provider"];
 	        this.codexPath = source["codexPath"];
 	        this.claudePath = source["claudePath"];
+	        this.dshPath = source["dshPath"];
 	    }
 	}
+	export class OrganizeStatus {
+	    runId?: string;
+	    state: string;
+	    message?: string;
+	    day?: string;
+	    applied: number;
+	    // Go type: time
+	    startedAt?: any;
+	    // Go type: time
+	    finishedAt?: any;
+
+	    static createFrom(source: any = {}) {
+	        return new OrganizeStatus(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.runId = source["runId"];
+	        this.state = source["state"];
+	        this.message = source["message"];
+	        this.day = source["day"];
+	        this.applied = source["applied"];
+	        this.startedAt = this.convertValues(source["startedAt"], null);
+	        this.finishedAt = this.convertValues(source["finishedAt"], null);
+	    }
+
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+
 	export class AgentConfiguration {
 	    settings: Settings;
 	    agents: agent.Availability[];
@@ -387,6 +434,156 @@ export namespace calendar {
 	        this.submissionDeadline = source["submissionDeadline"];
 	        this.submissionDeadlineText = source["submissionDeadlineText"];
 	    }
+	}
+
+	export class TaskReference {
+	    id: number;
+	    title: string;
+	    phase: string;
+	    trashed: boolean;
+	    onBoard: boolean;
+
+	    static createFrom(source: any = {}) {
+	        return new TaskReference(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.title = source["title"];
+	        this.phase = source["phase"];
+	        this.trashed = source["trashed"];
+	        this.onBoard = source["onBoard"];
+	    }
+	}
+	export class TaskDependency {
+	    prerequisite: TaskReference;
+	    dependent: TaskReference;
+
+	    static createFrom(source: any = {}) {
+	        return new TaskDependency(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.prerequisite = this.convertValues(source["prerequisite"], TaskReference);
+	        this.dependent = this.convertValues(source["dependent"], TaskReference);
+	    }
+
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class TaskPosition {
+	    eventId: number;
+	    x: number;
+	    y: number;
+
+	    static createFrom(source: any = {}) {
+	        return new TaskPosition(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.eventId = source["eventId"];
+	        this.x = source["x"];
+	        this.y = source["y"];
+	    }
+	}
+	export class TaskGraph {
+	    day: string;
+	    dependencies: TaskDependency[];
+	    positions: TaskPosition[];
+
+	    static createFrom(source: any = {}) {
+	        return new TaskGraph(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.day = source["day"];
+	        this.dependencies = this.convertValues(source["dependencies"], TaskDependency);
+	        this.positions = this.convertValues(source["positions"], TaskPosition);
+	    }
+
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class TrashItem {
+	    id: number;
+	    title: string;
+	    phase: string;
+	    color: string;
+	    start: string;
+	    // Go type: time
+	    discardedAt: any;
+	    discardedDay: string;
+	    originalDay: string;
+	    fromIdea?: boolean;
+
+	    static createFrom(source: any = {}) {
+	        return new TrashItem(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.title = source["title"];
+	        this.phase = source["phase"];
+	        this.color = source["color"];
+	        this.start = source["start"];
+	        this.discardedAt = this.convertValues(source["discardedAt"], null);
+	        this.discardedDay = source["discardedDay"];
+	        this.originalDay = source["originalDay"];
+	    this.fromIdea = source["fromIdea"];
+	    }
+
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
 
 }
