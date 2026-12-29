@@ -39,7 +39,7 @@ function formatTime(date: Date): string {
 </script>
 
 <template>
-  <button class="event-chip" type="button" :style="chipStyle" :title="event.title">
+  <button class="event-chip" :data-event-id="event.id" type="button" :style="chipStyle" :title="event.title">
     <span class="event-dot" aria-hidden="true" />
     <span class="event-title" :class="{ bold: event.bold }">{{ event.title }}</span>
     <span v-if="themeStore.showTime" class="event-time">{{ formatEventTime(event) }}</span>
@@ -111,5 +111,10 @@ function formatTime(date: Date): string {
   .event-time {
     display: none;
   }
+}
+
+@media (max-width: 640px), (max-height: 460px) {
+  .event-chip { gap: 3px; padding: 1px 3px; font-size: 10px; border-radius: 4px; }
+  .event-dot { width: 4px; height: 4px; }
 }
 </style>

@@ -3,12 +3,12 @@ const smooth = (n: number) => n * n * (3 - 2 * n)
 
 // Integral of a single asymmetric velocity pulse. Acceleration peaks early,
 // then most of the remaining time is spent gently approaching the endpoint.
-function glide(t: number) {
+export function glide(t: number) {
   return 1 - (1 - t) ** 5 * (1 + 5 * t + 15 * t * t)
 }
 
-interface Point { x: number; y: number; size: number }
-interface Mark extends Point { node: HTMLElement; lane: number; rank: number }
+export interface Point { x: number; y: number; size: number }
+export interface Mark extends Point { node: HTMLElement; lane: number; rank: number }
 
 // Take all measurements together, before writing styles or starting animations.
 export function capture(view: HTMLElement) {
@@ -29,7 +29,7 @@ export function capture(view: HTMLElement) {
         marks.set(node.dataset.taskId!, { node, x: box.left + 17, y, size: 8, lane, rank: rank++ })
       }
     })
-  } else {
+  } else if (view.matches('.graph-workspace')) {
     for (const node of view.querySelectorAll<HTMLElement>('[data-orbit-task]')) {
       if (node.dataset.related === 'false') continue
       const box = node.querySelector('.orbit-planet')!.getBoundingClientRect()
@@ -41,7 +41,7 @@ export function capture(view: HTMLElement) {
   return { view, marks, bounds }
 }
 
-type Scene = ReturnType<typeof capture>
+export type Scene = ReturnType<typeof capture>
 
 function path(card: Mark, planet: Point, origin: DOMRect, outward: boolean, delay: number) {
   const start = outward ? card : planet, end = outward ? planet : card
@@ -72,7 +72,7 @@ function path(card: Mark, planet: Point, origin: DOMRect, outward: boolean, dela
   return [{ ...frames[0], offset: 0 }, ...frames, { ...frames[frames.length - 1], offset: 1 }]
 }
 
-function fade(start: number, end: number, show: boolean): Keyframe[] {
+export function fade(start: number, end: number, show: boolean): Keyframe[] {
   const opacity = show ? 1 : 0
   return [
     { opacity: 1 - opacity, offset: 0 },
@@ -82,29 +82,54 @@ function fade(start: number, end: number, show: boolean): Keyframe[] {
   ]
 }
 
-export function flight(root: HTMLElement, from: Scene, to: Scene, outward: boolean) {
-  const board = from.view.matches('.board') ? from : to
-  const graph = board === to ? from : to
+// Keep the outgoing view inert while the live view renders and reads its
+// data. All transitions own the same two temporary layers and cleanup path.
+export function createFlight(root: HTMLElement, source: HTMLElement, outward: boolean, duration: number) {
   const layer = document.createElement('div')
   const echo = document.createElement('div')
-  const duration = outward ? 610 : 510
   const players: Animation[] = []
-  const cardOpen = 'translateY(0) scale(1)'
-  const folded = 'translateY(-3px) scale(.88)'
-  const animate = (element: Element, keyframes: Keyframe[]) => {
-    players.push(element.animate(keyframes, { duration, fill: 'both' }))
-  }
-
-  // Keep the just-unmounted view as a non-interactive backdrop. Text, clipping,
-  // colour, and column chrome match the last painted frame down to the pixel.
+  const cleanup: (() => void)[] = []
+  let backing: HTMLElement | undefined
   echo.className = 'workspace-echo'
   layer.className = 'task-flight'
   echo.inert = layer.inert = true
   echo.setAttribute('aria-hidden', 'true')
   layer.setAttribute('aria-hidden', 'true')
-  from.view.classList.remove('workspace-view')
-  echo.append(from.view)
+  source.classList.remove('workspace-view')
+  echo.append(source)
   root.append(echo, layer)
+  return {
+    players, duration, outward, layer, echo, cleanup,
+    // Keep both original surfaces for a reversal that needs a fresh read.
+    // The newly mounted workspace stays interactive beneath these inert layers.
+    holdDestination(view: HTMLElement) {
+      if (backing) return
+      backing = echo.cloneNode(false) as HTMLElement
+      view.classList.remove('workspace-view')
+      backing.append(view)
+      echo.before(backing)
+    },
+    animate(element: Element, keyframes: Keyframe[]) {
+      players.push(element.animate(keyframes, { duration, fill: 'both' }))
+    },
+    dispose() {
+      backing?.remove()
+      echo.remove()
+      layer.remove()
+      for (const a of players) a.cancel()
+      for (const restore of cleanup) restore()
+    }
+  }
+}
+
+export type Flight = ReturnType<typeof createFlight>
+
+export function connectDayViews(flight: Flight, from: Scene, to: Scene) {
+  const { outward, layer, echo, animate } = flight
+  const board = from.view.matches('.board') ? from : to
+  const graph = board === to ? from : to
+  const cardOpen = 'translateY(0) scale(1)'
+  const folded = 'translateY(-3px) scale(.88)'
   // A reversal remounts the old destination as the top layer.
   const reverse = (from === graph) === outward
   animate(echo, fade(outward ? .08 : .09, outward ? .49 : .53, reverse))
@@ -141,13 +166,7 @@ export function flight(root: HTMLElement, from: Scene, to: Scene, outward: boole
       { opacity: 1, transform: cardOpen, offset: 1 }
     ])
   }
-  return {
-    players, duration, outward,
-    dispose() {
-      for (const card of board.marks.values()) card.node.removeAttribute('data-flying')
-      echo.remove()
-      layer.remove()
-      for (const a of players) a.cancel()
-    }
-  }
+  flight.cleanup.push(() => {
+    for (const card of board.marks.values()) card.node.removeAttribute('data-flying')
+  })
 }

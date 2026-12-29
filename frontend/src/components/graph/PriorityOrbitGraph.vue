@@ -18,6 +18,7 @@ const props = withDefaults(defineProps<{
   options?: Partial<OrbitOptions>
   day?: string
   light?: boolean
+  loading?: boolean
   view?: OrbitView
   suspendOrbit?: boolean
   editable?: boolean
@@ -530,7 +531,7 @@ onUnmounted(() => cleanup?.())
               <span v-else-if="dropPhase && dropPhase !== draggingPlanet.task.phase" class="orbit-drop-name">{{ phaseLabel(dropPhase) }}</span>
             </template>
           </div>
-          <EmptyOrbit v-if="!nodes.length" :day="day" :motion="orbitOn && !suspendOrbit" />
+          <EmptyOrbit v-if="!loading && !nodes.length" :day="day" :motion="orbitOn && !suspendOrbit" />
         </div>
       </div>
       <div class="orbit-overlay">

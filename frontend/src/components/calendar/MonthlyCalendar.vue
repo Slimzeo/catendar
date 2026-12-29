@@ -348,8 +348,13 @@ function resetZoom() {
     font-size: 9px;
   }
 
+  /* Keep the last week's destinations above the floating controls. */
+  .calendar-scroll {
+    margin-bottom: 56px;
+  }
+
   .calendar-grid {
-    grid-template-rows: repeat(var(--week-count), minmax(70px, 1fr));
+    grid-template-rows: repeat(var(--week-count), minmax(98px, 1fr));
   }
 
   .zoom-controls {

@@ -170,5 +170,37 @@ a {
 }
 .workspace-echo { display: flex; flex-direction: column; }
 .workspace-echo .orbit-inspector { animation: none; }
+/* Do not let WebKit re-anchor a scrolled column to its folding cards. */
+[data-workspace-motion] :is(.card-list, .calendar-scroll, .board) { overflow-anchor: none; }
 [data-workspace-motion] .card { transform-origin: 17px 22px; }
 .task-flight canvas { position: absolute; top: 0; left: 0; border-radius: 50%; }
+
+[data-workspace-motion] .event-list-enter-active,
+[data-workspace-motion] .event-list-enter-from {
+  transition: none !important;
+  transform: none !important;
+  opacity: 1;
+}
+[data-workspace-motion] .calendar-grid { animation: none; }
+.task-flight [data-flight-id] {
+  position: absolute;
+  inset: 0 auto auto 0;
+  width: var(--size);
+  height: var(--size);
+  margin: calc(var(--size) * -.5);
+  border-radius: 50%;
+}
+.task-flight [data-flight-id] canvas { width: 100%; height: 100%; }
+.task-flight [data-flight-id] span {
+  position: absolute;
+  left: 14px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 14px;
+  font-weight: 600;
+  max-width: min(17vw, 190px);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text-primary);
+}

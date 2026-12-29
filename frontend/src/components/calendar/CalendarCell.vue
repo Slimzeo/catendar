@@ -48,6 +48,7 @@ function handleCellKeydown(event: KeyboardEvent) {
 <template>
   <div
     class="calendar-cell"
+    :data-calendar-date="dateStr"
     :class="{
       'other-month': !day.isCurrentMonth,
       'today': day.isToday,
@@ -81,7 +82,8 @@ function handleCellKeydown(event: KeyboardEvent) {
         :event="event"
         @click.stop="handleEventClick(event)"
       />
-      <div v-if="overflowCount > 0" key="event-overflow" class="more-events">
+      <div v-if="overflowCount > 0" key="event-overflow" class="more-events"
+        :data-overflow-ids="dayEvents.slice(maxVisibleEvents).map(item => item.id).join(',')">
         +{{ overflowCount }} more
       </div>
     </transition-group>
@@ -239,5 +241,10 @@ function handleCellKeydown(event: KeyboardEvent) {
   .cell-add {
     display: none;
   }
+}
+@media (max-width: 640px), (max-height: 460px) {
+  .cell-header { min-height: 22px; margin-bottom: 2px; }
+  .cell-date.today { width: 20px; height: 20px; border-radius: 6px; }
+  .more-events { padding: 0 3px; font-size: 10px; white-space: nowrap; }
 }
 </style>

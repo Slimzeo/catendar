@@ -83,7 +83,7 @@ function visit(key: string) {
         <span v-for="weekday in ['Sun','Mon','Tue','Wed','Thu','Fri','Sat']" :key="weekday">{{ weekday }}</span>
       </div>
       <div class="gallery">
-        <button v-for="day in gallery" :key="day.key" type="button" class="atlas-day"
+        <button v-for="day in gallery" :key="day.key" type="button" class="atlas-day" :data-calendar-date="day.key"
           :style="{ '--column': day.column, '--month': day.row, '--date': day.date, '--size': day.size + '%' }"
           :aria-current="day.key === calendar.focusedDate ? 'date' : undefined"
           :aria-label="day.label" :title="day.label" @click="visit(day.key)">

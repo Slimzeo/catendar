@@ -135,6 +135,7 @@ async function reorderTask(id: number, phase: EventPhase, beforeId: number) {
           v-model:self-spin="selfSpin"
           class="workspace-orbit"
           :nodes="priorityNodes"
+          :loading="eventsStore.loading"
           :edges="priorityEdges"
           :day="calendarStore.focusedDate"
           :view="view"

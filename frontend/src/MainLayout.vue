@@ -1009,14 +1009,6 @@ onUnmounted(() => {
   transform: translateY(-7px);
 }
 
-@media (prefers-reduced-motion: no-preference) {
-  .workspace-view:not(.board, .graph-workspace) { animation: workspace-arrive var(--motion-normal) var(--ease-out); }
-}
-@keyframes workspace-arrive {
-  from { opacity: .92; transform: translateY(3px); }
-  to { opacity: 1; transform: none; }
-}
-
 .loading-line {
   position: absolute;
   inset: 0 0 auto;
