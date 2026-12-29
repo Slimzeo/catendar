@@ -9,6 +9,7 @@ import { useCalendarStore } from '@/stores/calendar'
 import { useThemeStore } from '@/stores/theme'
 import { useDesktopMenu, type DesktopCommand } from '@/composables/useDesktopMenu'
 import { detectNativeMac, setAlwaysOnTop } from '@/wails'
+import DateRuler from './DateRuler.vue'
 import ViewPicker from './ViewPicker.vue'
 
 const props = withDefaults(defineProps<{
@@ -58,9 +59,6 @@ onMounted(async () => {
 onBeforeUnmount(() => compactQuery.removeEventListener('change', updateWidth))
 watch(menuOpen, open => emit('menu-open', open), { flush: 'sync' })
 
-const periodLabel = computed(() => (
-  calendarStore.viewMode === 'month' ? calendarStore.monthLabel : calendarStore.dayLabel
-))
 const navigationLabel = computed(() => (
   calendarStore.viewMode === 'month' ? 'Month navigation' : 'Day navigation'
 ))
@@ -183,7 +181,7 @@ function handleOverflowSelect(key: string) {
       <n-button quaternary circle size="small" :aria-label="previousLabel" @click="calendarStore.prevPeriod">
         <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m12.5 4.5-5 5.5 5 5.5" /></svg>
       </n-button>
-      <h1 class="calendar-label" aria-live="polite">{{ periodLabel }}</h1>
+      <DateRuler :disabled="commandsBlocked || menuOpen" />
       <n-button quaternary circle size="small" :aria-label="nextLabel" @click="calendarStore.nextPeriod">
         <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m7.5 4.5 5 5.5-5 5.5" /></svg>
       </n-button>

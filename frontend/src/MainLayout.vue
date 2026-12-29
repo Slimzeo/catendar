@@ -14,6 +14,8 @@ import AiQuickActions, { type AiQuickAction } from './components/ai-sync/AiQuick
 import DayEventsDrawer from './components/event/DayEventsDrawer.vue'
 import DeleteEventDialog from './components/event/DeleteEventDialog.vue'
 import { isPlainEscape, type ShortcutAction } from './shortcuts'
+import { useWorkspaceMotion } from './composables/useWorkspaceMotion'
+import { useDaylight } from './composables/useDaylight'
 import { useShortcutKeys } from './composables/useShortcutKeys'
 import { useCalendarStore, type CalendarView } from './stores/calendar'
 import { useConversationSyncStore } from './stores/conversationSync'
@@ -521,6 +523,9 @@ function errorMessage(error: unknown, fallback: string): string {
 const editingOrDeleting = computed(() => showEventModal.value || !!pendingDelete.value)
 const otherDialogOpen = computed(() => showSettings.value || showEmailSource.value || showDayDrawer.value || showTrash.value)
 const workspaceCommandsBlocked = computed(() => editingOrDeleting.value || otherDialogOpen.value || showOrganize.value || boardQuickActive.value)
+const area = ref<HTMLElement | null>(null)
+const daylight = useDaylight()
+const pinch = useWorkspaceMotion(area, () => workspaceCommandsBlocked.value || taskDragging.value || showIdeas.value)
 watch(workspaceCommandsBlocked, blocked => { if (blocked) showIdeas.value = false })
 watch(() => calendarStore.viewMode, () => { showIdeas.value = false; setTaskDrag(false) })
 let restoreSettingsLauncher = false
@@ -711,7 +716,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="app-container" @keydown.tab="wrapBoardTab">
+  <div class="app-container" :style="daylight" @keydown.tab="wrapBoardTab">
     <app-toolbar
       :conversation-state="conversationStore.status.state"
       :conversation-pending="conversationStore.pendingCount"
@@ -752,7 +757,7 @@ onUnmounted(() => {
       </div>
     </transition>
 
-    <div class="calendar-area" :class="{ 'task-dragging': taskDragging }">
+    <div ref="area" class="calendar-area" @wheel="pinch" @gesturestart="pinch" @gesturechange="pinch" :class="{ 'task-dragging': taskDragging }">
       <div
         v-if="eventsStore.loading"
         class="loading-line"
@@ -928,6 +933,7 @@ onUnmounted(() => {
   flex-direction: column;
 }
 
+.calendar-area:has(.orbit-detail) > .workspace-docks:not(.is-dragging) { visibility: hidden; }
 .calendar-area.task-dragging > .ai-quick-actions, .calendar-area:has(.orbit-detail, .workspace-docks.is-dragging) > .ai-quick-actions {
   display: none;
 }

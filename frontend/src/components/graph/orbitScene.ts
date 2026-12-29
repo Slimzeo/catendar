@@ -1,4 +1,4 @@
-import { lanes, layoutKanbanOrbit, orbitRegions, projectPlanet, type OrbitPosition, type PlanetOrbit, type StageEdge } from './kanbanOrbit'
+import { lanes, layoutKanbanOrbit, orbitRegions, projectPlanet, type PlanetOrbit, type StageEdge } from './kanbanOrbit'
 import { advanceLight, pathData, routeCurve, setGradient, smoothstep, type LightPacket } from './orbitLight'
 import { createPlanetSurface } from './orbitSurface'
 import { focusCaptions, focusComposition, type FocusPoint, type FocusRect } from './orbitFocus'
@@ -20,16 +20,13 @@ interface Body {
   labelWidth: number
   labelHeight: number
   labelGap: number
-  stem: HTMLElement
-  stemX: number
-  stemY: number
   zIndex: number
   surface: HTMLCanvasElement
   render: ReturnType<typeof createPlanetSurface>
   overview: Pose
   displayed: Pose
-  foot: OrbitPosition
   depth: number
+  transfer?: { x: number, y: number, elapsed: number }
 }
 interface Link {
   edge: StageEdge
@@ -51,6 +48,8 @@ export function createOrbitScene(stage: HTMLElement) {
   const axes = stage.querySelectorAll<HTMLElement>('.orbit-phase')
   const dividers = stage.querySelectorAll<SVGLineElement>('.orbit-divider')
   const drawing = stage.querySelector<SVGSVGElement>('.orbit-lines')!
+  let tracks: SVGPathElement[] = []
+  let lastCamera: OrbitCamera | undefined
   let labelsDirty = true
   let focusedId: number | null = null
   let flight: { elapsed: number; duration: number; shots: { body: Body; from: Pose; to: Pose }[] } | undefined
@@ -60,7 +59,7 @@ export function createOrbitScene(stage: HTMLElement) {
     flight = undefined
   }
   let measuredSelection: number | null = null
-  function bind(model: Model) {
+  function bind(model: Model, drop?: { id: number, x: number, y: number }) {
     const next = new Map<number, Body>()
     const buttons = stage.querySelectorAll<HTMLButtonElement>('[data-orbit-task]')
     model.planets.forEach((planet, index) => {
@@ -71,12 +70,14 @@ export function createOrbitScene(stage: HTMLElement) {
       const old = bodies.get(id)
       const render = old && old.surface === surface && old.planet.color === planet.color && old.planet.size === planet.size
         ? old.render : createPlanetSurface(surface, planet.color, id % 997, planet.size)
-      next.set(id, { planet, button, surface, stem: button.querySelector<HTMLElement>('.orbit-stem')!,
-        stemX: NaN, stemY: NaN, zIndex: 0, render, label, labelWidth: 0,
+      next.set(id, { planet, button, surface, zIndex: 0, render, label, labelWidth: 0,
         labelHeight: 0, labelGap: 0, overview: neutral(), displayed: old?.displayed ?? neutral(),
-        foot: { x: 0, y: 0, depth: 0 }, depth: 0 })
+        transfer: drop?.id === id && old && old.planet.lane !== planet.lane
+          ? { x: drop.x, y: drop.y, elapsed: 0 } : old?.transfer,
+        depth: 0 })
     })
     bodies = next
+    tracks = [...drawing.querySelectorAll<SVGPathElement>('[data-track]')]
     const nextLinks = new Map<string, Link>()
     const groups = drawing.querySelectorAll<SVGGElement>('[data-route]')
     const gradients = drawing.querySelectorAll<SVGLinearGradientElement>('[data-ink]')
@@ -95,6 +96,7 @@ export function createOrbitScene(stage: HTMLElement) {
 
   function resize(model: Model, spacing: number) {
     labelsDirty = true
+    lastCamera = undefined
     width = stage.clientWidth
     const height = stage.clientHeight
     if (!width || !height) { regions = []; return }
@@ -124,14 +126,22 @@ export function createOrbitScene(stage: HTMLElement) {
     Object.assign(body.displayed, pose)
   }
 
-  function drawStem(body: Body) {
-    const dx = body.foot.x - body.overview.x, dy = body.foot.y - body.overview.y
-    // The stem travels in the planet’s own layer. Update its local tilt only
-    // when its far endpoint has moved a visible fraction of a pixel.
-    if (Math.abs(dx - body.stemX) < .3 && Math.abs(dy - body.stemY) < .3) return
-    body.stemX = dx; body.stemY = dy
-    body.stem.style.width = px(Math.hypot(dx, dy))
-    body.stem.style.transform = 'rotate(' + Math.atan2(dy, dx) + 'rad)'
+  // A revolution changes positions along each curve, never the curve itself.
+  function projectTracks(camera: OrbitCamera) {
+    if (camera === lastCamera) return
+    lastCamera = camera
+    const sky = stage.querySelector<HTMLElement>('.sky-field')
+    sky?.style.setProperty('--sky-x', px(-camera.yaw * 14))
+    sky?.style.setProperty('--sky-y', px((camera.pitch - .84) * 14))
+    for (const track of tracks) {
+      const p = bodies.get(Number(track.dataset.track))!.planet
+      let path = ''
+      for (let i = 0; i < 112; i++) {
+        const point = projectPlanet(regions[p.lane], camera, p.radius, Math.PI * 2 * i / 112, p.tilt)
+        path += (i ? 'L' : 'M') + point.x.toFixed(1) + ' ' + point.y.toFixed(1)
+      }
+      track.setAttribute('d', path + 'Z')
+    }
   }
 
   function withinSubpixel(a: FocusPoint, b: FocusPoint) {
@@ -156,6 +166,7 @@ export function createOrbitScene(stage: HTMLElement) {
 
   function project(camera: OrbitCamera, elapsed: number, periodScale: number, selectedId: number | null) {
     if (!regions.length) return
+    projectTracks(camera)
     if (labelsDirty || measuredSelection !== selectedId) {
       for (const body of bodies.values()) {
         if (!labelsDirty && body.planet.task.id !== selectedId && body.planet.task.id !== measuredSelection) continue
@@ -172,7 +183,6 @@ export function createOrbitScene(stage: HTMLElement) {
       const { planet, overview } = body
       const region = regions[planet.lane], angle = planet.angle + laneAngles[planet.lane]
       const p = projectPlanet(region, camera, planet.radius, angle, planet.tilt)
-      body.foot = projectPlanet(region, camera, planet.radius, angle, 0)
       body.depth = p.depth
       overview.x = p.x; overview.y = p.y
       const roomLeft = p.x - region.left - 6, roomRight = region.left + region.w - p.x - 6
@@ -183,8 +193,7 @@ export function createOrbitScene(stage: HTMLElement) {
         overview.labelX = half + Math.max(-roomLeft, Math.min(ideal, roomRight - body.labelWidth))
         overview.labelY = (Math.cos(turn) - 1) * (body.labelHeight / 2 + body.labelGap)
       } else { overview.labelX = 0; overview.labelY = 0 }
-      drawStem(body)
-      if (panoramic) drawBody(body, overview)
+      if (panoramic && !body.transfer) drawBody(body, overview)
     }
     const sorted = [...bodies.values()].sort((a, b) => b.depth - a.depth)
     sorted.forEach((body, i) => {
@@ -251,6 +260,30 @@ export function createOrbitScene(stage: HTMLElement) {
     if (t === 1) stopFlight()
   }
 
+  // Keep edges attached to the planet from the drop point to its new orbit.
+  function transferring() {
+    for (const body of bodies.values()) if (body.transfer) return true
+    return false
+  }
+  function advanceTransfers(elapsed: number, immediate: boolean) {
+    let changed = false
+    for (const body of bodies.values()) {
+      const move = body.transfer
+      if (!move) continue
+      if (focusedId !== null || flight) { body.transfer = undefined; continue }
+      changed = true
+      move.elapsed += elapsed
+      const t = immediate ? 1 : smoothstep(move.elapsed / 490)
+      const to = body.overview
+      const arc = Math.min(60, Math.hypot(to.x - move.x, to.y - move.y) / 4)
+      drawBody(body, {
+        ...to, x: move.x + (to.x - move.x) * t, y: move.y + (to.y - move.y) * t - arc * Math.sin(t * Math.PI)
+      })
+      if (t === 1) body.transfer = undefined
+    }
+    if (changed) drawLinks()
+  }
+
   function spin(elapsed: number) {
     for (const body of bodies.values()) body.render?.(elapsed)
   }
@@ -259,5 +292,5 @@ export function createOrbitScene(stage: HTMLElement) {
       advanceLight(link.packet, elapsed, link.shape, link.glow, link.pulse)
     }
   }
-  return { bind, resize, project, spin, flow, setFocus, advanceFocus, transitioning: () => !!flight, dispose: stopFlight }
+  return { bind, resize, project, spin, flow, advanceTransfers, transferring, setFocus, advanceFocus, transitioning: () => !!flight, dispose: stopFlight }
 }

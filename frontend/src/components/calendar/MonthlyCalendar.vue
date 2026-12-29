@@ -2,6 +2,7 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import type { CalendarEvent } from '@/types'
 import { useCalendarStore } from '@/stores/calendar'
+import AtlasCalendar from './AtlasCalendar.vue'
 import CalendarCell from './CalendarCell.vue'
 
 const calendarStore = useCalendarStore()
@@ -19,6 +20,8 @@ const emit = defineEmits<{
 
 const scrollRef = ref<HTMLElement | null>(null)
 const zoomLevel = ref(1)
+const atlas = ref(false)
+const annual = ref(false)
 const isPanning = ref(false)
 const panStart = ref({ x: 0, y: 0, left: 0, top: 0 })
 
@@ -68,6 +71,7 @@ function setZoom(value: number) {
 }
 
 function handleWheel(event: WheelEvent) {
+  if (atlas.value) return
   if (!event.ctrlKey && !event.metaKey) return
   event.preventDefault()
   setZoom(zoomLevel.value + (event.deltaY > 0 ? -ZOOM_STEP : ZOOM_STEP))
@@ -107,7 +111,8 @@ function resetZoom() {
 
 <template>
   <section class="calendar" aria-label="Monthly calendar" @wheel="handleWheel" @contextmenu.prevent>
-    <div
+    <AtlasCalendar v-if="atlas" v-model:annual="annual" @show-day="date => emit('showDay', date)" />
+    <div v-else
       ref="scrollRef"
       class="calendar-scroll"
       :class="{ panning: isPanning }"
@@ -146,27 +151,40 @@ function resetZoom() {
     </div>
 
     <div class="zoom-controls" aria-label="Calendar zoom controls">
-      <button
-        type="button"
-        :disabled="zoomLevel <= MIN_ZOOM"
-        aria-label="Zoom out"
-        title="Zoom out"
-        @click="setZoom(zoomLevel - ZOOM_STEP)"
-      >
-        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h10" /></svg>
+      <button type="button" class="atlas-switch" :aria-pressed="atlas" title="Calendar atlas"
+        @click="atlas = !atlas; annual = false">
+        <svg aria-hidden="true" viewBox="0 0 20 20"><circle cx="10" cy="10" r="5.5" />
+          <path d="M4.6 10.2C-.6 15.3.4 17.1 7 14s13-9 11-10-5.2 1-5.2 1" />
+        </svg>
+        Atlas
       </button>
-      <button type="button" class="zoom-value" title="Reset zoom" @click="resetZoom">
-        {{ zoomLabel }}
-      </button>
-      <button
-        type="button"
-        :disabled="zoomLevel >= MAX_ZOOM"
-        aria-label="Zoom in"
-        title="Zoom in"
-        @click="setZoom(zoomLevel + ZOOM_STEP)"
-      >
-        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" /></svg>
-      </button>
+      <template v-if="atlas">
+        <button type="button" :aria-pressed="annual" @click="annual = !annual">{{ calendarStore.currentDate.getFullYear() }}</button>
+        <button type="button" @click="atlas = false; annual = false">Calendar</button>
+      </template>
+      <template v-else>
+        <button
+          type="button"
+          :disabled="zoomLevel <= MIN_ZOOM"
+          aria-label="Zoom out"
+          title="Zoom out"
+          @click="setZoom(zoomLevel - ZOOM_STEP)"
+        >
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h10" /></svg>
+        </button>
+        <button type="button" class="zoom-value" title="Reset zoom" @click="resetZoom">
+          {{ zoomLabel }}
+        </button>
+        <button
+          type="button"
+          :disabled="zoomLevel >= MAX_ZOOM"
+          aria-label="Zoom in"
+          title="Zoom in"
+          @click="setZoom(zoomLevel + ZOOM_STEP)"
+        >
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" /></svg>
+        </button>
+      </template>
     </div>
   </section>
 </template>
@@ -290,6 +308,8 @@ function resetZoom() {
   cursor: pointer;
 }
 
+.atlas-switch { gap: 5px; grid-auto-flow: column; }
+.zoom-controls button[aria-pressed="true"] { background: var(--primary-muted); color: var(--primary-color); }
 .zoom-controls button:hover:not(:disabled) {
   background: var(--bg-hover);
   color: var(--text-primary);

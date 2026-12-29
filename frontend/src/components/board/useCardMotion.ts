@@ -1,5 +1,6 @@
 import { nextTick, onScopeDispose, watch, type Ref } from 'vue'
 import type { CalendarEvent, EventPhase } from '@/types'
+import { useCardLift } from './useCardLift'
 
 type Column = { phase: EventPhase; events: CalendarEvent[] }
 
@@ -21,6 +22,7 @@ function cardPositions(board: HTMLElement) {
 }
 
 export function useCardMotion(board: Ref<HTMLElement | null>, day: Readonly<Ref<string>>, columns: Readonly<Ref<Column[]>>) {
+  const lift = useCardLift(board)
   const running = new Set<Animation>()
   function settle() {
     for (const animation of running) animation.cancel()
@@ -48,7 +50,7 @@ export function useCardMotion(board: Ref<HTMLElement | null>, day: Readonly<Ref<
     const easing = style.getPropertyValue('--ease-out').trim()
     for (const [id, { element, top, left }] of positions) {
       const from = previous.get(id)
-      if (!from) continue
+      if (!from || lift.isLanding(id)) continue
       // The two columns clip independently. Let a transferred card settle into
       // its destination; scrolling siblings in the same list keep their full travel.
       const transferred = element !== from.element
@@ -63,6 +65,29 @@ export function useCardMotion(board: Ref<HTMLElement | null>, day: Readonly<Ref<
       animation.onfinish = () => running.delete(animation)
     }
   })
+  async function absorbColor(id: number) {
+    const date = day.value
+    await nextTick()
+    const root = board.value
+    if (!root || day.value !== date || matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    const pigment = root.querySelector<HTMLElement>(`[data-pigment="${id}"]`)
+    const card = root.querySelector<HTMLElement>(`article[data-task-id="${id}"]`)
+    if (!pigment || !card) return
+    const chip = pigment.getBoundingClientRect()
+    const source = card.getBoundingClientRect()
+    // Let the colour come off the left rail. For an offscreen task, keep
+    // the entire gesture close to the ribbon rather than crossing the page.
+    const close = source.top > chip.bottom && source.top - chip.bottom < 225
+    const x = close ? source.left + 7 - chip.left - chip.width / 2 : 0
+    const y = close ? source.top + 12 - chip.top : 8
+    pigment.animate([
+      { opacity: 0, transform: `translate(${x}px, ${y}px) scale(.25, 1.6)` },
+      { opacity: 1, transform: `translate(${x * .55}px, ${y * .25}px) scale(.6, 1)`, offset: .45 },
+      { opacity: 1, transform: 'translateY(-1px) scale(1, 1.4)', offset: .78 },
+      { opacity: 1, transform: 'none' }
+    ], { duration: 450, delay: 120, fill: 'backwards', easing: 'ease-in-out' })
+  }
+
   onScopeDispose(settle)
-  return settle
+  return { settle, lift, absorbColor }
 }
