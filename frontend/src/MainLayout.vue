@@ -1010,7 +1010,7 @@ onUnmounted(() => {
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .workspace-view { animation: workspace-arrive var(--motion-normal) var(--ease-out); }
+  .workspace-view:not(.board, .graph-workspace) { animation: workspace-arrive var(--motion-normal) var(--ease-out); }
 }
 @keyframes workspace-arrive {
   from { opacity: .92; transform: translateY(3px); }

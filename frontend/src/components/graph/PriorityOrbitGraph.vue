@@ -17,6 +17,7 @@ const props = withDefaults(defineProps<{
   selectedId: number | null
   options?: Partial<OrbitOptions>
   day?: string
+  light?: boolean
   view?: OrbitView
   suspendOrbit?: boolean
   editable?: boolean
@@ -43,18 +44,21 @@ const optionsOpen = ref(false)
 function focusOptions() { trigger.value?.focus({ preventScroll: true }) }
 defineExpose({ focusOptions })
 const uid = 'kanban-orbit-' + Math.random().toString(36).slice(2)
-const appearance = computed(() => resolveOrbitAppearance(props.day, props.view?.palette))
+const appearance = computed(() => resolveOrbitAppearance(props.day, props.view?.palette, props.light))
 const options = computed(() => ({ ...resolveOrbitOptions(props.nodes, props.view?.layout),
   innerRadius: 85, rankSpacing: 44, startAngle: .12, camera: homeCamera, ...props.options }))
 const wide = ref(false)
+const layout = computed(() => layoutKanbanOrbit(props.nodes, props.edges, options.value))
 const model = computed(() => {
-  const system = layoutKanbanOrbit(props.nodes, props.edges, options.value)
-  // Allocate extra pixels to surface detail only where the lane can afford them.
-  if (wide.value) {
-    const counts = lanes.map(l => props.nodes.filter(n => n.phase === l.id).length)
-    for (const p of system.planets) p.size *= 1 + Math.max(0, 1 - counts[p.lane] / 9)
-  }
-  return system
+  const system = layout.value
+  if (!wide.value) return system
+  // Resizing a planet must not run the force simulation again.
+  const counts = lanes.map(() => 0)
+  for (const p of system.planets) counts[p.lane]++
+  const planets = system.planets.map(p => ({ ...p, size: p.size * (1 + Math.max(0, 1 - counts[p.lane] / 9)) }))
+  const byId = new Map(planets.map(p => [p.task.id, p]))
+  const routes = system.routes.map(r => ({ ...r, source: byId.get(r.prerequisiteId)!, target: byId.get(r.dependentId)! }))
+  return { ...system, planets, byId, routes }
 })
 const selected = computed(() => props.selectedId === null ? undefined : model.value.byId.get(props.selectedId)?.task)
 const chain = computed(() => selected.value ? dependencyChain(selected.value.id, model.value.routes) : undefined)
@@ -69,7 +73,7 @@ let camera = { ...options.value.camera }
 let overviewCamera: typeof camera | undefined
 let focusBounds = { x: 0, y: 0, width: 0, height: 0 }
 let scene: ReturnType<typeof createOrbitScene> | undefined
-let cameraDirty = false
+let cameraDirty = false, switching = false
 let orbitElapsed = 0, spinElapsed = 0, frame = 0, last: number | undefined, visible = false
 let drag: { id: number; x: number; y: number; yaw: number; pitch: number; moved: boolean } | null = null
 
@@ -108,46 +112,82 @@ function measureFrame() {
 function updateFocus() {
   scene?.setFocus(selected.value?.id ?? null, chain.value?.tasks, focusBounds, reduced.value)
 }
+let width = 0, height = 0
+function measureStage() {
+  width = stage.value!.clientWidth
+  height = stage.value!.clientHeight
+  const next = width >= 980 && height >= 500
+  if (next === wide.value) return false
+  // Vue flushes the new sizes and bindScene before nextTick. Do not bake a
+  // fleet of small textures first or the transition will capture stale bounds.
+  wide.value = next
+  return true
+}
 function resize() {
-  wide.value = !!stage.value && stage.value.clientWidth >= 980 && stage.value.clientHeight >= 500
-  scene?.resize(model.value, options.value.viewportPaddingScale)
-  measureFrame()
-  paint()
-  syncMotion()
+  if (!scene || !stage.value) return
+  const oldWidth = width, oldHeight = height
+  if (measureStage()) return
+  if (width !== oldWidth || height !== oldHeight) {
+    scene.resize(model.value, options.value.viewportPaddingScale, width, height)
+    if (selected.value) measureFrame()
+    paint()
+    syncMotion()
+  } else if (selected.value) {
+    measureFrame()
+    updateFocus()
+    syncMotion()
+  }
 }
 function drawFrame(now: number) {
   const elapsed = last === undefined ? 0 : Math.max(0, now - last)
   last = now
   const presentingChain = !!selected.value || scene?.transitioning()
-  const orbiting = !presentingChain && !held && orbitOn.value
+  const orbiting = !switching && !presentingChain && !held && orbitOn.value
   if (orbiting) orbitElapsed += elapsed
   if (orbiting || cameraDirty) paint()
   if (scene?.transitioning()) scene.advanceFocus(elapsed)
   if (scene?.transferring()) scene.advanceTransfers(elapsed, reduced.value)
-  if (!presentingChain && spinOn.value) { spinElapsed += elapsed; scene?.spin(spinElapsed) }
-  if (!reduced.value) scene?.flow(elapsed, chain.value?.routes)
+  if (!switching && !presentingChain && spinOn.value) { spinElapsed += elapsed; scene?.spin(spinElapsed) }
+  if (!switching && !reduced.value) scene?.flow(elapsed, chain.value?.routes)
   frame = 0
   syncMotion()
 }
+let flowTimer = 0
 function syncMotion() {
-  const moving = !selected.value && (orbitOn.value || spinOn.value)
-  const flowing = !reduced.value && (chain.value?.routes.size ?? model.value.routes.length) > 0
-  if (scene && visible && !document.hidden && !props.suspendOrbit && model.value.planets.length && (moving || flowing || cameraDirty || scene.transitioning() || scene.transferring())) {
-    if (!frame) frame = requestAnimationFrame(drawFrame)
-  } else {
-    if (frame) cancelAnimationFrame(frame)
-    frame = 0
-    last = undefined
+  if (flowTimer) { clearTimeout(flowTimer); flowTimer = 0 }
+  if (scene && visible && !document.hidden && !props.suspendOrbit && model.value.planets.length) {
+    const moving = !switching && !selected.value && (orbitOn.value || spinOn.value)
+    const active = cameraDirty || scene.transitioning() || scene.transferring() || moving
+    const wait = active || switching || reduced.value ? Infinity : scene.nextLight(chain.value?.routes)
+    if (active || wait < 34) {
+      if (!frame) frame = requestAnimationFrame(drawFrame)
+      return
+    }
+    // On a static view the dependency packets can be dormant for seconds.
+    // Wake at the next packet, or sooner if an interaction calls syncMotion.
+    if (Number.isFinite(wait)) {
+      flowTimer = window.setTimeout(() => {
+        flowTimer = 0
+        scene?.flow(wait, chain.value?.routes)
+        syncMotion()
+      }, wait)
+    }
   }
+  if (frame) cancelAnimationFrame(frame)
+  frame = 0
+  last = undefined
 }
 let dropOrigin: { id: number, x: number, y: number } | undefined
 function bindScene() {
+  if (!scene || !stage.value || measureStage()) return
   if (held && model.value.byId.get(held.planet.task.id)?.task.phase !== held.planet.task.phase) cancelTaskDrag()
-  scene?.bind(model.value, reduced.value ? undefined : dropOrigin)
+  scene.bind(model.value, reduced.value ? undefined : dropOrigin)
   dropOrigin = undefined
-  scene?.spin(spinElapsed)
-  resize()
-  scene?.advanceTransfers(0, reduced.value)
+  scene.spin(spinElapsed)
+  scene.resize(model.value, options.value.viewportPaddingScale, width, height)
+  if (selected.value) measureFrame()
+  paint()
+  scene.advanceTransfers(0, reduced.value)
   syncMotion()
 }
 watch(model, bindScene, { flush: 'post' })
@@ -366,6 +406,17 @@ function label(task: PriorityGraphNode) {
 let cleanup: (() => void) | undefined
 onMounted(() => {
   scene = createOrbitScene(stage.value!)
+  const workspace = stage.value!.closest('.calendar-area')
+  // During a view change the overlay flies to the measured planet centers.
+  // Resume from the same pose, excluding all time spent waiting for handoff.
+  const motion = new MutationObserver(() => {
+    switching = !!workspace?.hasAttribute('data-workspace-motion')
+    syncMotion()
+  })
+  if (workspace) {
+    switching = workspace.hasAttribute('data-workspace-motion')
+    motion.observe(workspace, { attributes: true, attributeFilter: ['data-workspace-motion'] })
+  }
   const dimensions = new ResizeObserver(resize)
   const intersection = new IntersectionObserver(([e]) => { visible = e.isIntersecting; syncMotion() })
   const preference = matchMedia('(prefers-reduced-motion: reduce)')
@@ -388,11 +439,13 @@ onMounted(() => {
     cancelTaskDrag()
     window.removeEventListener('keydown', cancelDragOnEscape, true)
     window.removeEventListener('blur', cancelTaskDrag)
+    motion.disconnect()
     dimensions.disconnect(); intersection.disconnect()
     document.removeEventListener('scroll', onScroll, true)
     preference.removeEventListener('change', onPreference)
     document.removeEventListener('visibilitychange', syncMotion)
     document.removeEventListener('pointerdown', outside, true)
+    clearTimeout(flowTimer)
     cancelAnimationFrame(frame)
     scene?.dispose()
     scene = undefined
@@ -423,7 +476,14 @@ onUnmounted(() => cleanup?.())
             </div>
           </div>
           <SkyField :day="day" />
-          <svg class="orbit-lines" aria-hidden="true">
+          <svg class="orbit-lines orbit-guide" aria-hidden="true">
+            <g class="orbit-tracks">
+              <path v-for="p in model.planets.filter(p => p.task.priority <= 6)" :key="p.task.id"
+                :data-track="p.task.id" />
+            </g>
+            <line v-for="lane in lanes.slice(1)" :key="lane.id" class="orbit-divider"/>
+          </svg>
+          <svg class="orbit-lines orbit-routes" aria-hidden="true">
             <defs>
               <template v-for="(edge, i) in model.routes" :key="edge.key">
                 <linearGradient x1="0" y1="0" x2="1" y2="0" :id="uid + '-ink-' + i" :data-ink="edge.key" gradientUnits="userSpaceOnUse">
@@ -435,11 +495,6 @@ onUnmounted(() => cleanup?.())
                 </linearGradient>
               </template>
             </defs>
-            <g class="orbit-tracks">
-              <path v-for="p in model.planets.filter(p => p.task.priority <= 6)" :key="p.task.id"
-                :data-track="p.task.id" :style="{ '--track-color': p.color }"/>
-            </g>
-            <line v-for="lane in lanes.slice(1)" :key="lane.id" class="orbit-divider"/>
             <g v-for="(edge, i) in model.routes" :key="edge.key" class="orbit-route" :data-route="edge.key" :data-related="chain?.routes.has(edge.key)">
               <path class="orbit-edge" :stroke="'url(#' + uid + '-ink-' + i + ')'"/>
               <path class="orbit-travel" stroke-opacity="0" :stroke="'url(#' + uid + '-glow-' + i + ')'"/>
@@ -597,9 +652,7 @@ onUnmounted(() => cleanup?.())
   user-select: none;
   -webkit-user-select: none;
   cursor: grab;
-  background:
-    radial-gradient(ellipse at 48% 40%, color-mix(in srgb, var(--orbit-accent) 8%, transparent), transparent 72%),
-    linear-gradient(154deg, color-mix(in srgb, var(--orbit-bg) 62%, #081430), color-mix(in srgb, var(--orbit-bg) 32%, #020718) 94%);
+  background: var(--orbit-bg);
 }
 .orbit-stage.is-empty { height: var(--workspace-orbit-height, 176px); cursor: default; }
 .orbit-stage:active { cursor: grabbing; }
@@ -615,29 +668,15 @@ onUnmounted(() => cleanup?.())
 .orbit-axes { z-index: 2; }
 .orbit-objects { z-index: 1; }
 .orbit-phase {
-  --sun: #aacfff;
-  position: absolute; transform: translate(-50%, 13px);
-  font: 600 10px/1.25 var(--font-display, sans-serif); letter-spacing: .16em; text-transform: uppercase;
-  text-shadow: 0 1px 4px var(--orbit-bg);
-  color: var(--orbit-ink); white-space: nowrap;
+  position: absolute; transform: translate(-50%, -50%);
+  font: 600 10px/1.25 var(--font-display, sans-serif);
+  letter-spacing: .16em; text-transform: uppercase;
+  color: var(--orbit-muted); white-space: nowrap;
 }
 .orbit-stage.is-empty .orbit-axes, .orbit-stage.is-empty .orbit-lines { visibility: hidden; }
-.pale-sky .orbit-stage { background: var(--orbit-bg); }
-.orbit-phase:nth-child(2) { --sun: #ffd598; }
-.orbit-phase:nth-child(3) { --sun: #8eefda; }
-.orbit-phase::before, .orbit-phase::after {
-  content: ''; position: absolute; left: 50%; top: -13px; transform: translate(-50%, -50%); border-radius: 50%;
-}
-.orbit-phase::before {
-  width: 11px; height: 11px; background: radial-gradient(white 8%, var(--sun) 63%, transparent 72%);
-  box-shadow: 0 0 10px var(--sun), 0 0 32px 6px color-mix(in srgb,var(--sun) 52%,transparent),
-    0 0 75px 21px color-mix(in srgb,var(--sun) 14%,transparent);
-}
-.orbit-phase::after {
-  width: 100px; height: 1px; background: linear-gradient(90deg, transparent, var(--sun), transparent);
-}
+.pale-sky .sky-field { opacity: .75; }
 .orbit-tracks { fill: none; stroke-width: .85; }
-.orbit-tracks path { stroke: color-mix(in srgb, var(--track-color) 32%, var(--orbit-ink)); opacity: .21; }
+.orbit-tracks path { stroke: var(--orbit-ink); opacity: .125; }
 .has-detail .orbit-tracks { opacity: 0; }
 .has-detail .sky-field { opacity: .45; }
 .orbit-divider { stroke: var(--orbit-muted); opacity: .025; }
@@ -646,7 +685,7 @@ onUnmounted(() => cleanup?.())
 .orbit-gradient-stop { stop-color: color-mix(in oklab, var(--endpoint-color) 69%, var(--orbit-ink)); }
 .orbit-flow-stop { stop-color: var(--orbit-ink); }
 .orbit-edge, .orbit-travel { fill: none; stroke-linecap: round; }
-.orbit-edge { stroke-width: 1.2; opacity: .49; }
+.orbit-edge { stroke-width: 1; opacity: .38; }
 .orbit-travel { stroke-width: 2; opacity: .32; }
 .orbit-route[data-related="true"] .orbit-edge { stroke-width: 1.4; opacity: .59; }
 .orbit-route[data-related="false"] .orbit-edge { opacity: 0; }
@@ -685,14 +724,14 @@ onUnmounted(() => cleanup?.())
 .orbit-planet {
   position: relative; display: block; width: var(--planet-size); height: var(--planet-size); border-radius: 50%;
   background: radial-gradient(circle at 32% 26%, color-mix(in oklab, var(--task-color) 32%, white), var(--task-color) 45%, color-mix(in oklab, var(--task-color) 35%, var(--orbit-bg)));
-  box-shadow: 0 0 16px color-mix(in srgb, var(--task-color) 28%, transparent), 0 4px 12px #0004;
+  box-shadow: 0 2px 4px rgb(0 0 0 / 9%);
 }
 .orbit-surface { display: block; width: 100%; height: 100%; border-radius: 50%; pointer-events: none; }
 .orbit-object[data-blocked="true"] .orbit-planet::before {
   content: ''; position: absolute; inset: -4px; border-radius: 50%; opacity: .7;
-  border: 1px dashed color-mix(in oklab, var(--task-color) 65%, var(--orbit-ink));
+  border: 1px dotted color-mix(in oklab, var(--task-color) 80%, var(--orbit-ink));
 }
-.orbit-object[data-related="true"] .orbit-planet { box-shadow: 0 0 10px color-mix(in srgb, var(--task-color) 50%, transparent); }
+.orbit-object[data-related="true"] .orbit-planet { box-shadow: 0 4px 12px rgb(0 0 0 / 12%); }
 .orbit-object[data-related="false"] { pointer-events: none; opacity: .045; }
 .orbit-object[data-related="false"] .orbit-label { opacity: 0; }
 .orbit-object[data-related="true"] .orbit-label { opacity: .87; }
@@ -708,7 +747,7 @@ onUnmounted(() => cleanup?.())
   transform: translateX(-50%);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none;
   font: 500 12px/1.4 var(--font-body, sans-serif); opacity: .92;
-  text-shadow: 0 1px 3px var(--orbit-bg), 0 0 6px var(--orbit-bg);
+  text-shadow: 0 0 3px var(--orbit-bg);
 }
 .orbit-object[data-related="false"] { color: var(--orbit-muted); }
 .orbit-object[aria-pressed="true"] .orbit-label { opacity: 1; font-size: 14px; font-weight: 500; }

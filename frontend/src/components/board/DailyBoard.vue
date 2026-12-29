@@ -568,9 +568,7 @@ function hasMeta(event: CalendarEvent): boolean {
   return Boolean((themeStore.showTime && eventTime(event)) || event.deadline || mailUrl(event))
 }
 
-// Tint the whole card surface by position: 54% of the column hue on the first card,
-// fading linearly to 4% on the last. A lone card keeps the strongest tint, and done
-// cards use a slightly quieter scale while still graduating.
+// Priority remains legible across a column even with a desaturated surface.
 function cardStyle(
   calendarEvent: CalendarEvent,
   phase: EventPhase,
@@ -579,7 +577,7 @@ function cardStyle(
 ): Record<string, string> {
   const position = 1 - index / Math.max(1, count - 1)
   const scale = phase === 'done' ? 0.8 : 1
-  const tint = (4 + 50 * position) * scale
+  const tint = (2 + Math.min(39, 11 + count * 4.7) * position) * scale
   return {
     '--event-color': calendarEvent.color,
     '--card-tint': `${tint.toFixed(2)}%`
@@ -1142,42 +1140,33 @@ defineExpose({
   flex: 1;
   min-height: 0;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
-  padding: 12px 14px 14px;
+  gap: clamp(12px, 2vw, 36px);
+  padding: 18px clamp(14px, 2.15vw, 44px) 14px;
   overflow: auto;
   background:
-    linear-gradient(var(--daylight-angle, 145deg), var(--daylight-tint, transparent), transparent 68%),
+    linear-gradient(var(--daylight-angle, 145deg), color-mix(in srgb, var(--daylight-tint, transparent) 19%, transparent), transparent 68%),
     var(--bg-primary);
 }
 
 .column {
-  --card-hue: var(--column-hue);
-  --card-text-secondary: color-mix(in oklab, var(--text-primary) 76%, var(--text-secondary));
+  --card-hue: color-mix(in oklab, var(--column-hue) 55%, #696976);
+  --card-text-secondary: color-mix(in oklab, var(--text-primary) 69%, var(--text-secondary));
   --card-text-tertiary: color-mix(in oklab, var(--text-primary) 70%, var(--text-tertiary));
   display: flex;
   min-height: 0;
   flex-direction: column;
-  border: 1px solid var(--border-soft);
+  border: 1px solid transparent;
   border-radius: 12px;
-  background: color-mix(in srgb, var(--bg-secondary) 70%, transparent);
-  --glint: rgb(255 255 255 / 48%);
-  --panel-shadow: inset 0 1px 0 var(--glint), 0 1px 3px rgb(33 26 50 / 3%);
-  box-shadow: var(--panel-shadow);
   transition: border-color 140ms ease, box-shadow 140ms ease;
 }
 
-/* Lift the chosen hue against dark card surfaces while preserving its identity. */
 [data-theme='dark'] .column {
-  --glint: rgb(255 255 255 / 8%);
-  --card-hue: color-mix(in oklab, var(--column-hue) 70%, white);
-  --card-text-secondary: color-mix(in oklab, var(--text-primary) 70%, white);
-  --card-text-tertiary: color-mix(in oklab, var(--text-secondary) 20%, white);
+  --card-hue: color-mix(in oklab, var(--column-hue) 40%, #c0bfca);
+  --card-text-secondary: color-mix(in oklab, var(--text-primary) 75%, var(--text-secondary));
+  --card-text-tertiary: color-mix(in oklab, var(--text-secondary) 21%, white);
 }
 
-.column[data-active='true'] {
-  border-color: color-mix(in srgb, var(--primary-color) 36%, var(--border-soft));
-  box-shadow: var(--panel-shadow), inset 0 0 0 1px color-mix(in srgb, var(--primary-color) 8%, transparent);
-}
+.column[data-active='true'] .column-count { color: var(--primary-color); }
 
 .column.dropping {
   border-color: var(--primary-color);
@@ -1188,7 +1177,7 @@ defineExpose({
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 10px 8px 8px 12px;
+  padding: 10px 8px 12px 10px;
 }
 
 .column-header h2 {
@@ -1221,16 +1210,14 @@ defineExpose({
   display: flex;
   min-width: 0;
   max-width: 34%;
-  height: 6px;
+  height: 3px;
   margin-inline: 4px;
   flex-shrink: 2;
 }
 
 .ribbon span {
-  flex: 1 1 21px;
-  width: 21px;
-  box-shadow: inset 0 1px 2px rgb(54 30 72 / 18%), 0 1px 0 var(--glint);
-  background-image: linear-gradient(to bottom, transparent, rgb(255 255 255 / 24%) 38%, transparent);
+  flex: 1 1 14px;
+  width: 14px;
 }
 
 .ribbon span:first-child { border-radius: 6px 0 0 6px; }
@@ -1294,13 +1281,11 @@ defineExpose({
   --text-secondary: var(--card-text-secondary);
   --text-tertiary: var(--card-text-tertiary);
   position: relative;
-  padding: 10px 11px 10px 16px;
+  padding: 12px 12px 12px 30px;
   border: 1px solid var(--border-soft);
   border-radius: 9px;
   background-color: color-mix(in oklab, var(--card-hue) var(--card-tint), var(--bg-elevated));
-  background-image: linear-gradient(to bottom, color-mix(in srgb, var(--glint) 48%, transparent), transparent 9px);
-  --card-shadow: inset 0 1px var(--glint), var(--shadow-sm),
-    var(--daylight-x, 1px) 4px 10px -4px rgb(35 22 62 / 12%);
+  --card-shadow: var(--daylight-x, 1px) 3px 8px -4px rgb(25 19 44 / 9%);
   box-shadow: var(--card-shadow);
   cursor: pointer;
   outline: 0;
@@ -1342,16 +1327,19 @@ defineExpose({
   content: '';
 }
 
+/* The centre of this marker is the shared point for both workspace views. */
 .card::before {
   position: absolute;
-  top: 10px;
-  bottom: 10px;
-  left: 6px;
-  width: 3px;
-  border-radius: 2px;
+  left: 12px;
+  top: 17px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
   background: var(--event-color);
   content: '';
 }
+
+.card[data-flying]::before { visibility: hidden; }
 
 .card:hover {
   border-color: var(--border-strong);
@@ -1444,7 +1432,7 @@ defineExpose({
   pointer-events: none;
   opacity: .94;
   transition: none;
-  box-shadow: inset 0 1px 0 var(--glint), 0 3px 6px rgb(31 21 52 / 12%),
+  box-shadow: 0 3px 6px rgb(31 21 52 / 12%),
     var(--daylight-x, 2px) 16px 30px -7px rgb(27 16 50 / 32%);
 }
 
@@ -1458,7 +1446,7 @@ defineExpose({
   margin: 0;
   overflow-wrap: anywhere;
   color: var(--text-primary);
-  font-size: 13.5px;
+  font-size: 14px;
   font-weight: 600;
   line-height: 1.35;
 }
@@ -1623,6 +1611,11 @@ defineExpose({
   white-space: nowrap;
 }
 
+@media (hover: hover) {
+  .phase-name { transition: opacity 120ms ease; }
+  .card:not(:hover, :focus-within) .phase-trigger[aria-expanded='false'] .phase-name { opacity: 0; }
+}
+
 .phase-chevron {
   width: 11px;
   height: 11px;
@@ -1747,7 +1740,7 @@ defineExpose({
   background: transparent;
   color: var(--text-primary);
   font: inherit;
-  font-size: 13.5px;
+  font-size: 14px;
 }
 
 .quick-input::placeholder {

@@ -65,7 +65,7 @@ function navigate(event: KeyboardEvent) {
   content: '';
   pointer-events: none;
   transform: translateX(var(--thumb-offset));
-  transition: transform var(--motion-normal) var(--ease-out);
+  transition: transform 295ms cubic-bezier(.24, .05, .12, 1);
 }
 
 .view-picker button {

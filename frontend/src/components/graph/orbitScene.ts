@@ -47,7 +47,13 @@ export function createOrbitScene(stage: HTMLElement) {
   let regions: ReturnType<typeof orbitRegions> = [], width = 0
   const axes = stage.querySelectorAll<HTMLElement>('.orbit-phase')
   const dividers = stage.querySelectorAll<SVGLineElement>('.orbit-divider')
-  const drawing = stage.querySelector<SVGSVGElement>('.orbit-lines')!
+  // Keep the tracks on their own layer. Light packets can then move along
+  // dependencies without invalidating the static orbit paths underneath.
+  const guide = stage.querySelector<SVGSVGElement>('.orbit-guide')!
+  const drawing = stage.querySelector<SVGSVGElement>('.orbit-routes')!
+  const sky = stage.querySelector<HTMLElement>('.sky-field')
+  let order: Body[] = []
+  let hasTransfers = false
   let tracks: SVGPathElement[] = []
   let lastCamera: OrbitCamera | undefined
   let labelsDirty = true
@@ -77,7 +83,9 @@ export function createOrbitScene(stage: HTMLElement) {
         depth: 0 })
     })
     bodies = next
-    tracks = [...drawing.querySelectorAll<SVGPathElement>('[data-track]')]
+    order = [...bodies.values()]
+    hasTransfers = order.some(body => body.transfer)
+    tracks = [...guide.querySelectorAll<SVGPathElement>('[data-track]')]
     const nextLinks = new Map<string, Link>()
     const groups = drawing.querySelectorAll<SVGGElement>('[data-route]')
     const gradients = drawing.querySelectorAll<SVGLinearGradientElement>('[data-ink]')
@@ -94,14 +102,15 @@ export function createOrbitScene(stage: HTMLElement) {
     labelsDirty = true
   }
 
-  function resize(model: Model, spacing: number) {
+  function resize(model: Model, spacing: number, stageWidth: number, height: number) {
     labelsDirty = true
     lastCamera = undefined
-    width = stage.clientWidth
-    const height = stage.clientHeight
+    width = stageWidth
     if (!width || !height) { regions = []; return }
     regions = orbitRegions(width, height, model.radii, spacing)
-    drawing.setAttribute('viewBox', '0 0 ' + width + ' ' + height)
+    const viewBox = '0 0 ' + width + ' ' + height
+    guide.setAttribute('viewBox', viewBox)
+    drawing.setAttribute('viewBox', viewBox)
     axes.forEach((axis, i) => { axis.style.left = px(regions[i].cx); axis.style.top = px(regions[i].cy) })
     dividers.forEach((line, i) => {
       const r = regions[i + 1], stacked = width < 530
@@ -114,23 +123,26 @@ export function createOrbitScene(stage: HTMLElement) {
   function drawBody(body: Body, pose: Pose) {
     const { button, label } = body
     const { x, y, scale, labelX, labelY } = pose
-    button.style.transform = 'translate3d(' + x + 'px,' + y + 'px,0) translate(-50%,-50%)'
+    if (x !== body.displayed.x || y !== body.displayed.y) {
+      button.style.transform = 'translate3d(' + px(x) + ',' + px(y) + ',0) translate(-50%,-50%)'
+    }
     if (scale !== body.displayed.scale) {
       body.surface.parentElement!.style.transform = scale === 1 ? '' : 'scale(' + scale + ')'
     }
     if (labelX || labelY) {
       label.style.transform = 'translate(' + px(labelX - body.labelWidth / 2) + ',' + px(labelY) + ')'
-    } else if (label.style.transform) {
+    } else if (body.displayed.labelX || body.displayed.labelY) {
       label.style.transform = ''
     }
-    Object.assign(body.displayed, pose)
+    const current = body.displayed
+    current.x = x; current.y = y; current.scale = scale
+    current.labelX = labelX; current.labelY = labelY
   }
 
   // A revolution changes positions along each curve, never the curve itself.
   function projectTracks(camera: OrbitCamera) {
     if (camera === lastCamera) return
     lastCamera = camera
-    const sky = stage.querySelector<HTMLElement>('.sky-field')
     sky?.style.setProperty('--sky-x', px(-camera.yaw * 14))
     sky?.style.setProperty('--sky-y', px((camera.pitch - .84) * 14))
     for (const track of tracks) {
@@ -166,7 +178,6 @@ export function createOrbitScene(stage: HTMLElement) {
 
   function project(camera: OrbitCamera, elapsed: number, periodScale: number, selectedId: number | null) {
     if (!regions.length) return
-    projectTracks(camera)
     if (labelsDirty || measuredSelection !== selectedId) {
       for (const body of bodies.values()) {
         if (!labelsDirty && body.planet.task.id !== selectedId && body.planet.task.id !== measuredSelection) continue
@@ -177,6 +188,7 @@ export function createOrbitScene(stage: HTMLElement) {
       labelsDirty = false
       measuredSelection = selectedId
     }
+    projectTracks(camera)
     const laneAngles = lanes.map(lane => (elapsed % (lane.period * periodScale * 1000)) / (lane.period * periodScale * 1000) * Math.PI * 2)
     const panoramic = focusedId === null && !flight
     for (const body of bodies.values()) {
@@ -195,9 +207,15 @@ export function createOrbitScene(stage: HTMLElement) {
       } else { overview.labelX = 0; overview.labelY = 0 }
       if (panoramic && !body.transfer) drawBody(body, overview)
     }
-    const sorted = [...bodies.values()].sort((a, b) => b.depth - a.depth)
-    sorted.forEach((body, i) => {
-      const z = 1 + i + (body.planet.task.id === selectedId ? sorted.length : 0)
+    // Depth order changes only at crossings. Reuse the sorted array in the
+    // many intervening frames, avoiding a copy and sort for each projection.
+    for (let i = 1; i < order.length; i++) {
+      if (order[i - 1].depth >= order[i].depth) continue
+      order.sort((a, b) => b.depth - a.depth)
+      break
+    }
+    order.forEach((body, i) => {
+      const z = 1 + i + (body.planet.task.id === selectedId ? order.length : 0)
       if (body.zIndex !== z) { body.zIndex = z; body.button.style.zIndex = String(z) }
     })
     if (panoramic) drawLinks()
@@ -261,11 +279,9 @@ export function createOrbitScene(stage: HTMLElement) {
   }
 
   // Keep edges attached to the planet from the drop point to its new orbit.
-  function transferring() {
-    for (const body of bodies.values()) if (body.transfer) return true
-    return false
-  }
   function advanceTransfers(elapsed: number, immediate: boolean) {
+    if (!hasTransfers) return
+    hasTransfers = false
     let changed = false
     for (const body of bodies.values()) {
       const move = body.transfer
@@ -280,6 +296,7 @@ export function createOrbitScene(stage: HTMLElement) {
         ...to, x: move.x + (to.x - move.x) * t, y: move.y + (to.y - move.y) * t - arc * Math.sin(t * Math.PI)
       })
       if (t === 1) body.transfer = undefined
+      else hasTransfers = true
     }
     if (changed) drawLinks()
   }
@@ -287,10 +304,19 @@ export function createOrbitScene(stage: HTMLElement) {
   function spin(elapsed: number) {
     for (const body of bodies.values()) body.render?.(elapsed)
   }
+  function nextLight(active?: ReadonlySet<string>) {
+    let delay = Infinity
+    for (const [key, link] of links) if (link.shape && (!active || active.has(key))) {
+      if (link.packet.wait <= 0) return 0
+      delay = Math.min(delay, link.packet.wait)
+    }
+    return delay
+  }
   function flow(elapsed: number, active?: ReadonlySet<string>) {
     for (const [key, link] of links) if (link.shape && (!active || active.has(key))) {
       advanceLight(link.packet, elapsed, link.shape, link.glow, link.pulse)
     }
   }
-  return { bind, resize, project, spin, flow, advanceTransfers, transferring, setFocus, advanceFocus, transitioning: () => !!flight, dispose: stopFlight }
+  return { bind, resize, project, spin, flow, nextLight, advanceTransfers, transferring: () => hasTransfers,
+    setFocus, advanceFocus, transitioning: () => !!flight, dispose: stopFlight }
 }

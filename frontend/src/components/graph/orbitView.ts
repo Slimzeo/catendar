@@ -64,7 +64,7 @@ function readable(input: string, ink: string, surfaces: readonly string[], minim
   return ink
 }
 
-export function resolveOrbitAppearance(day: string, palette?: OrbitView['palette']) {
+export function resolveOrbitAppearance(day: string, palette?: OrbitView['palette'], light = false) {
   let name: PaletteName | 'custom' = dailyPalette(day)
   let colors: { background: string; accent: string } = palettes[name]
   if (palette?.mode === 'fixed' && palette.name && Object.prototype.hasOwnProperty.call(palettes, palette.name)) {
@@ -75,7 +75,12 @@ export function resolveOrbitAppearance(day: string, palette?: OrbitView['palette
     name = 'custom'
     colors = { background: palette.background!, accent: palette.accent! }
   }
-  const background = colors.background
+  // Let the automatic palette follow the workspace. Fixed palettes still
+  // reproduce their specified backgrounds regardless of the system theme.
+  const automatic = !palette || palette.mode === 'daily'
+  const background = automatic
+    ? light ? mix('#faf9fb', colors.accent, .083) : mix('#16161c', colors.background, .32)
+    : colors.background
   const dark = contrast(background, '#ffffff') >= contrast(background, '#000000')
   const extreme = dark ? '#ffffff' : '#000000'
   const sameTone = dark ? '#000000' : '#ffffff'

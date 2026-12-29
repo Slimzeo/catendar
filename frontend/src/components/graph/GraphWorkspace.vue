@@ -3,6 +3,7 @@ import { computed, nextTick, ref, watch } from 'vue'
 import { useMessage } from 'naive-ui'
 import type { CalendarEvent, EventPhase } from '@/types'
 import { useCalendarStore } from '@/stores/calendar'
+import { useThemeStore } from '@/stores/theme'
 import { useEventsStore } from '@/stores/events'
 import type { WorkspaceDrop } from '@/utils/workspaceDrop'
 import PriorityOrbitGraph from './PriorityOrbitGraph.vue'
@@ -18,6 +19,7 @@ const emit = defineEmits<{
   (event: 'dock-drop', target: WorkspaceDrop, id: number): void
 }>()
 
+const theme = useThemeStore()
 const calendarStore = useCalendarStore()
 const eventsStore = useEventsStore()
 const message = useMessage()
@@ -136,6 +138,7 @@ async function reorderTask(id: number, phase: EventPhase, beforeId: number) {
           :edges="priorityEdges"
           :day="calendarStore.focusedDate"
           :view="view"
+          :light="!theme.isDark"
           :selected-id="selectedId"
           :suspend-orbit="suspendOrbit"
           :can-move-task="canMoveTask"

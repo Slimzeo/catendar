@@ -19,8 +19,7 @@ watchPostEffect(() => {
 .print {
   display: block; position: relative; isolation: isolate; aspect-ratio: 1;
   border-radius: 50%; background: var(--task-color);
-  box-shadow: 0 0 2px color-mix(in srgb, var(--task-color) 60%, white),
-    0 0 1.4em color-mix(in srgb, var(--task-color) 28%, transparent);
+  box-shadow: 0 2px 4px rgb(0 0 0 / 9%);
 }
 canvas { width: 100%; height: 100%; display: block; border-radius: inherit; }
 </style>

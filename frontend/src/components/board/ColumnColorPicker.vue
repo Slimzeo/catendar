@@ -79,12 +79,10 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', closeWhenOutsi
 }
 
 .color-dot {
-  width: 13px;
-  height: 13px;
-  border: 1px solid color-mix(in srgb, var(--swatch-color) 72%, black);
+  width: 10px;
+  height: 10px;
   border-radius: 50%;
   background: var(--swatch-color);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--swatch-color) 12%, transparent);
 }
 
 .column-color-popover {

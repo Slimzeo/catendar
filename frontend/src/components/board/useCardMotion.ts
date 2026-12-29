@@ -75,11 +75,11 @@ export function useCardMotion(board: Ref<HTMLElement | null>, day: Readonly<Ref<
     if (!pigment || !card) return
     const chip = pigment.getBoundingClientRect()
     const source = card.getBoundingClientRect()
-    // Let the colour come off the left rail. For an offscreen task, keep
+    // Let the colour come off the task marker. For an offscreen task, keep
     // the entire gesture close to the ribbon rather than crossing the page.
     const close = source.top > chip.bottom && source.top - chip.bottom < 225
-    const x = close ? source.left + 7 - chip.left - chip.width / 2 : 0
-    const y = close ? source.top + 12 - chip.top : 8
+    const x = close ? source.left + 17 - chip.left - chip.width / 2 : 0
+    const y = close ? source.top + 22 - chip.top : 8
     pigment.animate([
       { opacity: 0, transform: `translate(${x}px, ${y}px) scale(.25, 1.6)` },
       { opacity: 1, transform: `translate(${x * .55}px, ${y * .25}px) scale(.6, 1)`, offset: .45 },
