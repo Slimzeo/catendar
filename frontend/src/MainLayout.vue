@@ -38,7 +38,6 @@ const conversationStore = useConversationSyncStore()
 const message = useMessage()
 
 const toolbarMenuOpen = ref(false)
-const nativeMenu = ref(false)
 const quickActions = ref<InstanceType<typeof AiQuickActions> | null>(null)
 const showTrash = ref(false)
 const showIdeas = ref(false)
@@ -573,12 +572,12 @@ const repeatable = new Set<ShortcutAction>(['taskUp', 'taskDown', 'columnLeft', 
 
 function wrapBoardTab(event: KeyboardEvent) {
   if (event.shiftKey || event.altKey || event.ctrlKey || event.metaKey || !(event.target instanceof HTMLElement)) return
-  const inLauncher = !!event.target.closest('.ai-quick-actions')
+  const atTrash = event.target.matches('[data-workspace-drop="trash"]')
   const controls = event.target.closest('.board')?.querySelectorAll('button:enabled, input:enabled, a[href]')
-  if (!inLauncher && (!controls || controls[controls.length - 1] !== event.target)) return
+  if (!atTrash && (!controls || controls[controls.length - 1] !== event.target)) return
   // Keep Tab chords inside the webview, including the final board control.
   const idea = (event.currentTarget as HTMLElement).querySelector<HTMLButtonElement>('[data-workspace-drop="idea"]')
-  if (!inLauncher && idea) {
+  if (!atTrash && idea) {
     event.preventDefault()
     idea.focus()
     return
@@ -723,14 +722,29 @@ onUnmounted(() => {
       :organize-busy="organizeBusy"
       :organize-day="organizeRunDay"
       :commands-blocked="workspaceCommandsBlocked"
-      @native-menu="nativeMenu = $event"
       @trash="openTrash"
       @create="openCreateModal()"
       @organize="openOrganize"
       @ai-sync="openAISync"
       @settings="openSettings('general')"
       @menu-open="toolbarMenuOpen = $event"
-    />
+    >
+      <template #brand>
+        <ai-quick-actions
+          :key="calendarStore.viewMode"
+          ref="quickActions"
+          :disabled="workspaceCommandsBlocked || showIdeas || taskDragging"
+          :organize-enabled="calendarStore.viewMode !== 'month' || organizeBusy"
+          :organize-busy="organizeBusy"
+          :organize-day="organizeRunDay"
+          :codex-enabled="sources.active.codex"
+          :email-enabled="sources.active.email"
+          :pending="conversationStore.pendingCount"
+          :syncing="sources.active.codex ? conversationStore.running || conversationStore.starting : emailStarting || isAISyncing"
+          @action="handleQuickAction"
+        />
+      </template>
+    </app-toolbar>
 
     <transition name="sync-status">
       <div
@@ -815,21 +829,6 @@ onUnmounted(() => {
         @restore-idea="restoreIdea"
         @discard-idea="discardIdea"
       />
-      <ai-quick-actions
-        v-if="nativeMenu && !workspaceCommandsBlocked && !showIdeas"
-        :key="calendarStore.viewMode"
-        ref="quickActions"
-        :class="{ month: calendarStore.viewMode === 'month' }"
-        :organize-enabled="calendarStore.viewMode !== 'month' || organizeBusy"
-        :organize-busy="organizeBusy"
-        :organize-day="organizeRunDay"
-        :codex-enabled="sources.active.codex"
-        :email-enabled="sources.active.email"
-        :pending="conversationStore.pendingCount"
-        :syncing="sources.active.codex ? conversationStore.running || conversationStore.starting : emailStarting || isAISyncing"
-        @action="handleQuickAction"
-      />
-
       <ai-run-box
         :show="showOrganize"
         :instruction="organizeInstruction"
@@ -934,9 +933,6 @@ onUnmounted(() => {
 }
 
 .calendar-area:has(.orbit-detail) > .workspace-docks:not(.is-dragging) { visibility: hidden; }
-.calendar-area.task-dragging > .ai-quick-actions, .calendar-area:has(.orbit-detail, .workspace-docks.is-dragging) > .ai-quick-actions {
-  display: none;
-}
 
 .calendar-area :deep(.column:is([data-phase="todo"], [data-phase="done"]) .card-list:has(article)) {
   padding-bottom: 54px;

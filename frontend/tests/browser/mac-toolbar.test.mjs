@@ -101,10 +101,46 @@ test('Mac window keeps the date and month controls reachable at its minimum widt
   }
 })
 
-test('native commands share live workspace state and replace the Mac toolbar utilities', async () => {
+async function checkMacToolbar(page, toolbar, width, month = false) {
+  await page.setViewportSize({ width, height: 550 })
+  await page.waitForFunction(w => matchMedia(`(width: ${w}px)`).matches, width)
+  const { cat, nav, actions, labels, controls } = await toolbar.evaluate(el => {
+    const box = node => node.getBoundingClientRect().toJSON()
+    const utilities = [...el.querySelectorAll('.toolbar-actions button')].filter(b => b.getClientRects().length)
+    return {
+      cat: box(el.querySelector('.ai-actions-trigger')),
+      nav: box(el.querySelector('.calendar-nav')),
+      actions: box(el.querySelector('.toolbar-actions')),
+      labels: utilities.map(b => b.getAttribute('aria-label')),
+      controls: [...el.querySelectorAll('.ai-actions-trigger, .calendar-nav button, h1'), ...utilities]
+        .filter(b => b.getClientRects().length).map(box)
+    }
+  })
+  assert.deepEqual(labels, [...(month ? ['New event'] : []), 'Hide event times', 'Use dark theme', 'Settings'])
+  assert.ok(cat.left >= 80 && cat.left < 120 && cat.right <= actions.left, 'leave room for AppKit window buttons')
+  assert.ok(Math.abs(cat.top + cat.height / 2 - actions.top - actions.height / 2) < 5)
+  assert.ok(width - controls.at(-1).right <= 24, 'settings should stay on the right edge')
+  if (width > 720) {
+    assert.ok(nav.left >= cat.right && nav.right <= actions.left, 'all three groups share one row')
+    assert.ok(Math.abs(nav.top + nav.height / 2 - cat.top - cat.height / 2) < 5)
+    if (!month) assert.ok(Math.abs(nav.left + nav.width / 2 - width / 2) < 12, 'center the entire navigation group')
+    assert.equal(await toolbar.locator('.today-button').isVisible(), true)
+  } else {
+    assert.ok(nav.top >= Math.max(cat.bottom, actions.bottom), 'put navigation below the window buttons')
+  }
+  for (const [i, box] of controls.entries()) {
+    assert.ok(box.left >= 0 && box.right <= width, `clipped control at ${width}px: ${JSON.stringify(box)}`)
+    for (const other of controls.slice(0, i)) {
+      assert.ok(box.left >= other.right - 1 || box.right <= other.left + 1 ||
+        box.top >= other.bottom - 1 || box.bottom <= other.top + 1, `overlapping controls at ${width}px`)
+    }
+  }
+}
+
+test('native commands and the preview toolbar share live workspace state', async () => {
   const browser = await webkit.launch()
   try {
-    const page = await browser.newPage({ viewport: { width: 1000, height: 650 }, reducedMotion: 'reduce' })
+    const page = await browser.newPage({ viewport: { width: 1000, height: 650 }, reducedMotion: 'reduce', colorScheme: 'light' })
     page.setDefaultTimeout(8000)
     await page.addInitScript(seedMac, true)
     await page.goto(server.resolvedUrls.local[0])
@@ -113,11 +149,12 @@ test('native commands share live workspace state and replace the Mac toolbar uti
     const select = id => page.evaluate(id => window.testMenu.select(id), id)
     const item = id => page.evaluate(id => window.testMenu.items[id], id)
     const enabled = (id, value) => page.waitForFunction(([id, value]) => window.testMenu.items[id]?.enabled === value, [id, value])
-    assert.equal(await toolbar.locator('.toolbar-actions, .brand').count(), 0)
+    assert.equal(await toolbar.locator('.brand-name').isVisible(), false)
     assert.equal((await item('graph')).checked, true)
     await select('board')
     await page.waitForFunction(() => window.testMenu.items.board.checked)
     await page.waitForFunction(() => window.testMenu.items['ai-sync'].label.includes('2 to review'))
+    for (const width of [360, 481, 721, 765, 1000]) await checkMacToolbar(page, toolbar, width)
 
     const card = page.locator('article[data-task-id="12"]')
     await card.waitFor()
@@ -144,24 +181,26 @@ test('native commands share live workspace state and replace the Mac toolbar uti
     await enabled('settings', true)
     await select('pin')
     await page.waitForFunction(() => window.testMenu.items.pin.checked && window.testMenu.pin)
-    const wasDark = (await item('theme')).checked
+    await toolbar.getByRole('button', { name: 'Use dark theme' }).click()
+    await page.waitForFunction(() => window.testMenu.items.theme.checked && document.documentElement.dataset.theme === 'dark')
+    await toolbar.getByRole('button', { name: 'Use light theme' }).waitFor()
     await select('theme')
-    await page.waitForFunction(was => window.testMenu.items.theme.checked !== was, wasDark)
+    await page.waitForFunction(() => !window.testMenu.items.theme.checked && document.documentElement.dataset.theme === 'light')
     await select('show-time')
     await page.waitForFunction(() => !window.testMenu.items['show-time'].checked)
+    await toolbar.getByRole('button', { name: 'Show event times' }).click()
+    await page.waitForFunction(() => window.testMenu.items['show-time'].checked)
 
-    await page.setViewportSize({ width: 360, height: 550 })
     await toolbar.getByRole('button', { name: 'Month', exact: true }).click()
     await enabled('organize', false)
     assert.equal((await item('month')).checked, true)
     assert.equal((await item('create')).label, 'New Event…')
-    const positions = await toolbar.evaluate(el => [...el.querySelectorAll('button,select,h1')]
-      .filter(button => button.getClientRects().length).map(button => button.getBoundingClientRect().toJSON()))
-    for (const [i, box] of positions.entries()) {
-      assert.ok(box.left >= 70 && box.right <= 360)
-      if (i) assert.ok(box.left >= positions[i - 1].right - 1, 'minimum-width controls overlap')
-    }
+    for (const width of [1001, 721, 720, 360]) await checkMacToolbar(page, toolbar, width, true)
     assert.equal(await toolbar.getByRole('button', { name: /more/i }).count(), 0)
+    await toolbar.getByRole('button', { name: 'Settings', exact: true }).click()
+    await page.getByRole('dialog', { name: 'Settings' }).waitFor()
+    await page.keyboard.press('Escape')
+    await enabled('settings', true)
     await toolbar.getByRole('button', { name: 'Next month' }).click()
     await enabled('today', true)
     await select('today')
@@ -186,7 +225,7 @@ test('native commands share live workspace state and replace the Mac toolbar uti
   }
 })
 
-test('three view segments and the floating AI menu work across native workspaces', async () => {
+test('three view segments and the cat menu in the title bar work across native workspaces', async () => {
   const browser = await webkit.launch()
   try {
     const page = await browser.newPage({ viewport: { width: 1000, height: 650 }, reducedMotion: 'reduce' })
@@ -202,18 +241,26 @@ test('three view segments and the floating AI menu work across native workspaces
     await page.keyboard.press('ArrowLeft')
     await page.waitForFunction(() => window.testMenu.items.board.checked)
     assert.equal(await picker.getByRole('button', { name: 'Board' }).evaluate(el => el === document.activeElement), true)
-    const trigger = page.getByRole('button', { name: 'AI actions', exact: true })
+    const trigger = toolbar.getByRole('button', { name: 'AI actions', exact: true })
     const menu = page.getByRole('menu', { name: 'AI actions', exact: true })
     const starts = () => page.evaluate(() => window.testMenu.starts)
     await trigger.waitFor()
-    const corner = await trigger.boundingBox()
+    assert.equal(await page.locator('.ai-actions-trigger').count(), 1, 'avoid a second cat in the bottom dock')
+    assert.equal(await trigger.locator('.ai-cat-mark').isVisible(), true)
+    assert.equal(await trigger.evaluate(button => getComputedStyle(button).boxShadow), 'none')
+    const cat = await trigger.boundingBox()
     const trash = await page.locator('[data-workspace-drop="trash"]').boundingBox()
-    assert.ok(corner.width <= 56 && corner.height <= 56 && corner.y > 540)
-    assert.ok(trash.x > 930 && trash.x >= corner.x + corner.width && trash.x - corner.x - corner.width < 30)
+    assert.ok(cat.x >= 80 && cat.y + cat.height <= 58)
+    assert.ok(trash.x > 930 && trash.y > 540)
 
+    await trigger.focus()
+    await page.keyboard.press('Tab')
+    assert.equal(await picker.getByRole('button', { name: 'Board' }).evaluate(el => el === document.activeElement), true)
     await trigger.focus()
     await page.keyboard.press('Enter')
     await menu.waitFor()
+    const dropdown = await menu.boundingBox()
+    assert.ok(dropdown.y >= cat.y + cat.height && Math.abs(dropdown.x - cat.x) <= 8, 'anchor the menu below the cat')
     const review = menu.getByRole('menuitem', { name: /Review Changes/ })
     await review.waitFor()
     assert.match(await review.innerText(), /2/)

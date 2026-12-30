@@ -69,10 +69,7 @@ function handleEventKeydown(event: KeyboardEvent, calendarEvent: CalendarEvent) 
     <n-drawer-content closable body-content-class="hide-scrollbar" @close="emit('update:show', false)">
       <template #header>
         <div class="drawer-header">
-          <div>
-            <span class="drawer-kicker">Day plan</span>
-            <h2>{{ formattedDate }}</h2>
-          </div>
+          <h2>{{ formattedDate }}</h2>
           <div class="drawer-actions">
             <n-tooltip trigger="hover">
               <template #trigger>
@@ -114,7 +111,6 @@ function handleEventKeydown(event: KeyboardEvent, calendarEvent: CalendarEvent) 
       <div class="drawer-body">
         <div v-if="events.length === 0" class="empty-state">
           <n-empty description="No events yet" size="small" />
-          <p>Select “Add event” to plan this day.</p>
         </div>
 
         <div v-else class="events-list hide-scrollbar" role="region" aria-label="Day events" tabindex="0">
@@ -177,16 +173,6 @@ function handleEventKeydown(event: KeyboardEvent, calendarEvent: CalendarEvent) 
   gap: 2px;
 }
 
-.drawer-kicker {
-  display: block;
-  margin-bottom: 2px;
-  color: var(--primary-color);
-  font-size: 10px;
-  font-weight: 750;
-  letter-spacing: 0.11em;
-  text-transform: uppercase;
-}
-
 .drawer-header h2 {
   margin: 0;
   color: var(--text-primary);
@@ -220,16 +206,8 @@ function handleEventKeydown(event: KeyboardEvent, calendarEvent: CalendarEvent) 
   flex: 1;
   align-content: center;
   justify-items: center;
-  gap: 9px;
   color: var(--text-tertiary);
   text-align: center;
-}
-
-.empty-state p {
-  max-width: 24ch;
-  margin: 0;
-  font-size: 12px;
-  line-height: 1.5;
 }
 
 .events-list {

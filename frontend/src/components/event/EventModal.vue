@@ -473,9 +473,8 @@ function handleEditorKeydown(event: KeyboardEvent) {
           <section v-if="isTask && event" class="dependency-section" aria-labelledby="event-dependencies">
             <h3 id="event-dependencies">Dependencies</h3>
             <div class="dependency-group">
-              <span class="dependency-label">Prerequisites</span>
-              <p v-if="!prerequisites.length" class="dependency-empty">None</p>
-              <ul v-else class="dependency-list">
+              <span v-if="prerequisites.length" class="dependency-label">Prerequisites</span>
+              <ul v-if="prerequisites.length" class="dependency-list">
                 <li v-for="reference in prerequisites" :key="reference.id">
                   <span class="dependency-title" :class="{ trashed: reference.trashed }">
                     {{ reference.trashed ? 'Task in Trash' : reference.title }}
@@ -508,10 +507,9 @@ function handleEditorKeydown(event: KeyboardEvent) {
                 >Add</n-button>
               </div>
             </div>
-            <div class="dependency-group">
+            <div v-if="dependents.length" class="dependency-group">
               <span class="dependency-label">Unblocks</span>
-              <p v-if="!dependents.length" class="dependency-empty">None</p>
-              <ul v-else class="dependency-list">
+              <ul class="dependency-list">
                 <li v-for="reference in dependents" :key="reference.id">
                   <span class="dependency-title" :class="{ trashed: reference.trashed }">
                     {{ reference.trashed ? 'Task in Trash' : reference.title }}
@@ -552,10 +550,7 @@ function handleEditorKeydown(event: KeyboardEvent) {
                   />
                 </div>
                 <label class="all-day-control">
-                  <span>
-                    <strong>All day</strong>
-                    <small>Hide start and end times</small>
-                  </span>
+                  <strong>All day</strong>
                   <n-switch v-model:value="allDay" :disabled="saving" />
                 </label>
               </div>
@@ -810,23 +805,9 @@ function handleEditorKeydown(event: KeyboardEvent) {
   cursor: pointer;
 }
 
-.all-day-control span {
-  display: flex;
-  min-width: 0;
-  flex-direction: column;
-}
-
 .all-day-control strong {
   font-size: 12px;
   font-weight: 650;
-}
-
-.all-day-control small {
-  overflow: hidden;
-  color: var(--text-tertiary);
-  font-size: 10px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .time-input {
@@ -972,12 +953,6 @@ function handleEditorKeydown(event: KeyboardEvent) {
   font-weight: 650;
   letter-spacing: 0.04em;
   text-transform: uppercase;
-}
-
-.dependency-empty {
-  margin: 0;
-  color: var(--text-tertiary);
-  font-size: 11.5px;
 }
 
 .dependency-list {
