@@ -251,7 +251,7 @@ for (const engine of [webkit, chromium]) {
       const animation = () => page.evaluate(async () => {
         const turn = window.turns.at(-1)
         await turn.ready
-        const name = getComputedStyle(document.documentElement, '::view-transition-old(root)').animationName
+        const name = getComputedStyle(document.documentElement, '::view-transition').animationName
         await turn.finished
         return name
       })

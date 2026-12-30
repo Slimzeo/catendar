@@ -126,11 +126,15 @@ a {
   color: var(--text-primary);
 }
 
-/* The old page peels away along x + y = progress * (width + height).
-   Its crease travels through the same point on every window aspect ratio. */
+/* Animate one value on the snapshot tree. WebKit can otherwise composite
+   a moving crease a frame ahead of the clipped page during a fast turn. */
+@property --turn-progress {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
+
 :root[data-theme-turn] {
-  --turn-duration: 620ms;
-  --turn-motion: var(--turn-duration) cubic-bezier(.42, .045, .24, 1) both;
   --turn-span: calc(100vw + 100vh);
   --paper-back: #393543;
   --paper-edge: #655e73;
@@ -143,22 +147,29 @@ a {
 
 /* Capture final colors, without a second fade inside the turning page. */
 :root[data-theme-turn] * { transition-duration: 0s !important; }
-:root[data-theme-turn]::view-transition { pointer-events: none; }
+:root[data-theme-turn]::view-transition {
+  pointer-events: none;
+  animation: theme-page-turn 620ms cubic-bezier(.42, .045, .24, 1) both;
+}
+
+@keyframes theme-page-turn {
+  from { --turn-progress: 0; }
+  to { --turn-progress: 1; }
+}
+
 :root[data-theme-turn]::view-transition-group(root),
 :root[data-theme-turn]::view-transition-new(root) {
   animation: none;
   mix-blend-mode: normal;
 }
 
+/* Keep the old sheet below the line x + y = progress * (width + height). */
 :root[data-theme-turn]::view-transition-old(root) {
+  --cut: calc(var(--turn-progress) * var(--turn-span));
   z-index: 1;
+  animation: none;
   mix-blend-mode: normal;
-  animation: theme-page-turn var(--turn-motion);
-}
-
-@keyframes theme-page-turn {
-  from { clip-path: polygon(0 0, 0 0, 200vmax 0, 0 200vmax); }
-  to { clip-path: polygon(0 var(--turn-span), var(--turn-span) 0, 200vmax 0, 0 200vmax); }
+  clip-path: polygon(0 var(--cut), var(--cut) 0, 200vmax 0, 0 200vmax);
 }
 
 /* Give the crease its own thin layer above both snapshots. */
@@ -177,7 +188,9 @@ a {
   width: clamp(108px, 16vmin, 180px);
   height: var(--turn-span);
   transform-origin: center;
-  animation: theme-fold-travel var(--turn-motion);
+  animation: none;
+  transform: translate(calc(100vw * var(--turn-progress) - 50%),
+                       calc(100vh * var(--turn-progress) - 50%)) rotate(45deg);
 }
 ::view-transition-image-pair(paper-fold) {
   background:
@@ -186,19 +199,10 @@ a {
       rgb(18 14 30 / 11%) 160%, transparent 290%) left / 50% 100% no-repeat,
     linear-gradient(to right, var(--paper-edge), rgb(127 114 155 / 16%) 15%,
       transparent 38%) right / calc(50% + 1px) 100% no-repeat;
-  animation: theme-fold-lift var(--turn-duration) ease-in-out both;
+  /* The roll is widest halfway across and flat at either corner. */
+  transform: scaleX(calc(4 * var(--turn-progress) * (1 - var(--turn-progress))));
 }
 ::view-transition-new(paper-fold) { animation: none; }
-
-@keyframes theme-fold-travel {
-  from { transform: translate(-50%, -50%) rotate(45deg); }
-  to { transform: translate(calc(100vw - 50%), calc(100vh - 50%)) rotate(45deg); }
-}
-
-@keyframes theme-fold-lift {
-  0%, 100% { transform: scaleX(0); }
-  40% { transform: scaleX(1); }
-}
 
 @media (prefers-reduced-motion: reduce) {
   *,
