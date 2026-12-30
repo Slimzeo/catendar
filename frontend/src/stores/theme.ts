@@ -62,7 +62,8 @@ function seedRipples(style: CSSStyleDeclaration) {
       y: (start + .10 - offset) * 100 + '%',
       start: String(start),
       radius: between(24, 33) + 'vmin',
-      strength: String(between(.13, .21))
+      // The second drop lands later, as the whole window is fading out.
+      strength: String(id === 'a' ? between(.20, .30) : between(.26, .38))
     }
     for (const [name, value] of Object.entries(values)) {
       const key = `--ripple-${id}-${name}`

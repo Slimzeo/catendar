@@ -228,7 +228,7 @@ test('native commands and the preview toolbar share live workspace state', async
 })
 
 for (const engine of [webkit, chromium]) {
-  test(`${engine.name()} spreads ink for both theme commands and keeps the last choice`, async () => {
+  test(`${engine.name()} crossfades both themes with ripples and keeps the last choice`, async () => {
     const browser = await engine.launch()
     try {
       const page = await browser.newPage({ colorScheme: 'light', reducedMotion: 'no-preference' })
@@ -257,7 +257,7 @@ for (const engine of [webkit, chromium]) {
           !document.getAnimations().some(animation => animation.animationName === 'theme-ink-spread')
       }, theme, { timeout: 4000 })
       const checkInk = async () => {
-        const { name, mask, column, row, origin, later } = await page.evaluate(async () => {
+        const { name, mask, column, row, opacity, origin, later } = await page.evaluate(async () => {
           const transition = window.themeTransitions.at(-1)
           await transition.ready
           const root = document.documentElement
@@ -266,17 +266,28 @@ for (const engine of [webkit, chromium]) {
           Math.random = () => .5
           // At 29% the fractional frame 13.92 must wrap cleanly to row 2, column 0.
           const animation = document.getAnimations().find(a => a.animationName === name)
-          animation.currentTime = animation.effect.getTiming().duration * .29
+          const duration = animation.effect.getTiming().duration
+          animation.pause()
+          animation.currentTime = duration * .29
           const oldView = getComputedStyle(root, '::view-transition-old(root)')
           const mask = oldView.maskImage
-          const [x, y] = oldView.maskPosition.split(',')[0].split(' ').map(parseFloat)
+          const [x, y] = oldView.maskPosition.split(',')[1].trim().split(' ').map(parseFloat)
+          const opacity = [.29, .5, .8].map(progress => {
+            animation.currentTime = duration * progress
+            return Number(getComputedStyle(root, '::view-transition-old(root)').opacity)
+          })
+          animation.play()
           await new Promise(requestAnimationFrame)
           const later = root.style.getPropertyValue('--ripple-a-x')
           Math.random = window.originalRandom
           await transition.finished
-          return { name, mask, column: -x / innerWidth, row: -y / innerHeight, origin, later }
+          return { name, mask, column: -x / innerWidth, row: -y / innerHeight, opacity, origin, later }
         })
         assert.equal(name, 'theme-ink-spread')
+        const [early, mid, late] = opacity
+        assert.ok(1 > early && early > mid && mid > late && late > 0, 'the entire window should fade throughout the spread')
+        assert.ok(mid > .35 && mid < .7, 'both themes should be visible midway through the fade')
+        assert.match(mask, /linear-gradient\(/, 'keep some of the old theme visible behind the advancing wash')
         assert.ok(Math.abs(column) < .02 && Math.abs(row - 2) < .05, 'no seam at the row boundary')
         assert.match(mask, /\burl\(/, 'the old theme should use an ink texture as its mask')
         assert.match(mask, /radial-gradient\(/, 'the ink mask should also include ripples')
