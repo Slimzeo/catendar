@@ -1074,11 +1074,6 @@ defineExpose({
           aria-hidden="true"
         />
 
-        <p
-          v-if="column.events.length === 0 && quickPhase !== column.phase"
-          class="empty"
-        >No tasks</p>
-
         <form
           v-if="quickPhase === column.phase"
           class="quick-add"
@@ -1091,7 +1086,7 @@ defineExpose({
             type="text"
             required
             autocomplete="off"
-            placeholder="Task title, then Enter"
+            placeholder="Task title"
             :aria-label="`New task in ${column.phase}`"
             :disabled="quickSaving"
             @input="quickError = ''"
@@ -1707,16 +1702,6 @@ defineExpose({
 
 .no-meta .phase-picker {
   margin-right: -84px;
-}
-
-.empty {
-  margin: 0;
-  padding: 10px;
-  border: 1px dashed var(--border-strong);
-  border-radius: 9px;
-  color: var(--text-tertiary);
-  font-size: 12.5px;
-  text-align: center;
 }
 
 .quick-add {

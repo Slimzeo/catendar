@@ -45,9 +45,9 @@ async function navigate(id: number) {
     <div :key="task.id" class="orbit-detail-content" :class="{ 'task-changed': hasSwitchedTask }">
       <h2 ref="heading" tabindex="-1" aria-live="polite">{{ task.title }}</h2>
 
-      <section class="orbit-detail-group">
+      <section v-if="task.description?.trim()" class="orbit-detail-group">
         <h3>描述</h3>
-        <p class="orbit-detail-text" :class="{ 'is-empty': !task.description?.trim() }">{{ task.description?.trim() || '暂无描述' }}</p>
+        <p class="orbit-detail-text">{{ task.description.trim() }}</p>
       </section>
       <section v-if="task.result?.trim()" class="orbit-detail-group">
         <h3>结果</h3>
@@ -159,7 +159,6 @@ async function navigate(id: number) {
   font-size: 13px;
   line-height: 1.65;
 }
-.orbit-detail-text.is-empty { color: var(--orbit-muted); }
 .orbit-detail-links {
   margin: 0;
   padding: 0;

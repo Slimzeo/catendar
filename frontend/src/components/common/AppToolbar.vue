@@ -30,7 +30,6 @@ const sources = useSyncSourcesStore()
 const emit = defineEmits<{
   (event: 'create'): void
   (event: 'organize', origin: 'button' | 'overflow' | 'menu'): void
-  (event: 'native-menu', ready: boolean): void
   (event: 'trash'): void
   (event: 'ai-sync'): void
   (event: 'settings'): void
@@ -144,7 +143,6 @@ const desktopCommands = computed<Record<string, DesktopCommand>>(() => {
 const systemMenu = useDesktopMenu(isNativeMac, desktopCommands)
 watch(systemMenu, ready => {
   if (ready) menuOpen.value = false
-  emit('native-menu', ready)
 }, { flush: 'sync' })
 
 function switchView(view: CalendarView) {
@@ -167,7 +165,8 @@ function handleOverflowSelect(key: string) {
 
 <template>
   <header class="toolbar" :class="{ 'native-mac': isNativeMac, 'system-menu': systemMenu }">
-    <button v-if="!systemMenu" class="brand" type="button" title="Go to today" aria-label="Go to today" @click="calendarStore.goToToday">
+    <slot v-if="systemMenu" name="brand" />
+    <button v-else class="brand" type="button" title="Go to today" aria-label="Go to today" @click="calendarStore.goToToday">
       <span class="brand-mark" aria-hidden="true"></span>
       <span class="brand-name"><strong>cat</strong>endar</span>
     </button>
@@ -196,8 +195,9 @@ function handleOverflowSelect(key: string) {
       </n-button>
     </nav>
 
-    <div v-if="!systemMenu && !compactMac" class="toolbar-actions" :class="{ organizing: organizeBusy }">
+    <div v-if="systemMenu || !compactMac" class="toolbar-actions" :class="{ organizing: organizeBusy }">
       <n-button
+        v-if="!systemMenu"
         secondary
         size="small"
         class="organize-button"
@@ -219,7 +219,7 @@ function handleOverflowSelect(key: string) {
       </n-button>
 
       <n-button
-        v-if="sources.active.codex || sources.active.email"
+        v-if="!systemMenu && (sources.active.codex || sources.active.email)"
         secondary
         type="primary"
         size="small"
@@ -260,7 +260,7 @@ function handleOverflowSelect(key: string) {
         <span class="new-event-label">New event</span>
       </n-button>
 
-      <n-tooltip trigger="hover">
+      <n-tooltip trigger="hover" :keep-alive-on-hover="false" style="pointer-events: none">
         <template #trigger>
           <n-button
             quaternary
@@ -283,7 +283,7 @@ function handleOverflowSelect(key: string) {
         {{ themeStore.showTime ? 'Hide event times' : 'Show event times' }}
       </n-tooltip>
 
-      <n-tooltip trigger="hover">
+      <n-tooltip v-if="!systemMenu" trigger="hover" :keep-alive-on-hover="false" style="pointer-events: none">
         <template #trigger>
           <n-button
             quaternary
@@ -302,7 +302,7 @@ function handleOverflowSelect(key: string) {
         {{ isPinned ? 'Stop keeping on top' : 'Keep window on top' }}
       </n-tooltip>
 
-      <n-tooltip trigger="hover">
+      <n-tooltip trigger="hover" :keep-alive-on-hover="false" style="pointer-events: none">
         <template #trigger>
           <n-button
             quaternary
@@ -323,7 +323,7 @@ function handleOverflowSelect(key: string) {
         {{ themeStore.isDark ? 'Use light theme' : 'Use dark theme' }}
       </n-tooltip>
 
-      <n-tooltip trigger="hover">
+      <n-tooltip trigger="hover" :keep-alive-on-hover="false" style="pointer-events: none">
         <template #trigger>
           <n-button
             quaternary
@@ -342,7 +342,7 @@ function handleOverflowSelect(key: string) {
         Settings
       </n-tooltip>
     </div>
-    <div v-else-if="!systemMenu" class="toolbar-actions">
+    <div v-else class="toolbar-actions">
       <n-dropdown
         v-model:show="menuOpen"
         trigger="click"
@@ -647,19 +647,43 @@ function handleOverflowSelect(key: string) {
   }
 }
 
+.system-menu .toolbar-actions { justify-self: end; }
+
+@media (max-width: 1000px) {
+  .system-menu .new-event-button { width: 34px; padding: 0; }
+  .system-menu .new-event-button :deep(.n-button__icon) { margin: 0; }
+}
+
+@media (min-width: 721px) {
+  .toolbar.system-menu {
+    grid-template-columns: minmax(max-content, 1fr) auto minmax(max-content, 1fr);
+  }
+}
+
+@media (min-width: 721px) and (max-width: 780px), (max-width: 480px) {
+  .system-menu .calendar-nav { gap: 2px; }
+  .system-menu .today-button { padding-inline: 6px; }
+}
+
+@media (min-width: 721px) and (max-width: 780px) {
+  .system-menu .calendar-label { min-width: 112px; }
+}
+
+@media (max-width: 480px) {
+  .system-menu .calendar-label { min-width: 0; }
+}
+
 /* AppKit's inset window buttons sit in the first 80 pt, centered 26 pt from the top. */
-.toolbar.native-mac {
-  --wails-draggable: drag;
+.toolbar.native-mac { --wails-draggable: drag; }
+.native-mac :deep(button) { --wails-draggable: no-drag; }
+
+.toolbar.native-mac:not(.system-menu) {
   min-height: 52px;
   padding: 6px 12px 6px 94px;
   gap: 10px;
 }
 
-.native-mac :deep(button) {
-  --wails-draggable: no-drag;
-}
-
-.native-mac .brand-name { display: none; }
+.native-mac:not(.system-menu) .brand-name { display: none; }
 .overflow-button circle { fill: currentColor; stroke: none; }
 
 .overflow-button.organizing {
@@ -678,61 +702,36 @@ function handleOverflowSelect(key: string) {
 }
 
 @media (min-width: 721px) and (max-width: 860px) {
-  .native-mac .calendar-label { min-width: 112px; }
-  .native-mac .today-button { display: none; }
+  .native-mac:not(.system-menu) .calendar-label { min-width: 112px; }
+  .native-mac:not(.system-menu) .today-button { display: none; }
 }
 
 @media (max-width: 720px) {
-  .toolbar.native-mac {
+  .toolbar.native-mac:not(.system-menu) {
     grid-template-columns: auto minmax(0, 1fr) auto;
     gap: 6px;
     padding-right: 8px;
   }
-  .native-mac .calendar-nav {
+  .native-mac:not(.system-menu) .calendar-nav {
     grid-area: auto;
     width: auto;
     justify-self: center;
     gap: 2px;
   }
-  .native-mac .calendar-label { min-width: 0; }
-  .native-mac .today-button { display: none; }
+  .native-mac:not(.system-menu) .calendar-label { min-width: 0; }
+  .native-mac:not(.system-menu) .today-button { display: none; }
 }
 
 @media (max-width: 480px) {
-  .toolbar.native-mac {
+  .toolbar.native-mac:not(.system-menu) {
     grid-template-columns: minmax(0, 1fr) auto;
     padding-inline: 80px 6px;
     gap: 2px;
   }
-  .native-mac .brand { display: none; }
-  .native-mac .calendar-nav { gap: 0; }
-  .native-mac .view-picker { margin-right: 1px; }
-  .native-mac .calendar-label { margin-inline: 0; font-size: 11px; }
-  .native-mac :deep(.n-button) { min-width: 24px; }
-}
-
-/* The native menu frees the trailing edge. Center the date on the window. */
-.toolbar.system-menu {
-  display: flex;
-  padding-inline: 12px;
-}
-.system-menu .calendar-nav {
-  display: grid;
-  width: 100%;
-  grid-template-columns: 1fr auto auto auto 1fr;
-  gap: 4px;
-}
-.system-menu .view-picker { justify-self: start; margin-inline: 80px 0; }
-.system-menu .today-button { display: inline-flex; justify-self: end; }
-
-@media (max-width: 720px) {
-  .toolbar.system-menu { padding-inline: 82px 8px; }
-  .system-menu .calendar-nav { display: flex; justify-content: center; }
-  .system-menu .view-picker { margin-inline: 0 auto; }
-  .system-menu .today-button { margin-left: auto; }
-}
-@media (max-width: 480px) {
-  .system-menu .today-button { display: none; }
-  .system-menu .calendar-nav { gap: 0; }
+  .native-mac:not(.system-menu) .brand { display: none; }
+  .native-mac:not(.system-menu) .calendar-nav { gap: 0; }
+  .native-mac:not(.system-menu) .view-picker { margin-right: 1px; }
+  .native-mac:not(.system-menu) .calendar-label { margin-inline: 0; font-size: 11px; }
+  .native-mac:not(.system-menu) :deep(.n-button) { min-width: 24px; }
 }
 </style>
