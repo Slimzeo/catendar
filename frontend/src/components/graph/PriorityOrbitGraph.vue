@@ -719,7 +719,7 @@ onUnmounted(() => cleanup?.())
 .orbit-drop-name {
   position: absolute; top: 19px; left: 0; transform: translateX(-50%); white-space: nowrap;
   border-radius: 4px; padding: 2px 6px; background: var(--orbit-panel); color: var(--orbit-ink);
-  font: 500 12px/1.4 system-ui, sans-serif;
+  font: 500 12px/1.4 var(--font-body, sans-serif);
 }
 .orbit-object:focus-visible { outline: 1px solid var(--orbit-accent); outline-offset: 5px; border-radius: 50%; }
 .orbit-planet {

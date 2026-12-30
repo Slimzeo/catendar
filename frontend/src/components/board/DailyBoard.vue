@@ -1183,9 +1183,9 @@ defineExpose({
   margin: 0;
   color: var(--text-primary);
   font-family: var(--font-display);
-  font-size: 14px;
+  font-size: 15px;
   text-transform: capitalize;
-  font-weight: 650;
+  font-weight: 500;
   letter-spacing: -0.01em;
   line-height: 1.3;
 }
@@ -1441,13 +1441,13 @@ defineExpose({
   margin: 0;
   overflow-wrap: anywhere;
   color: var(--text-primary);
-  font-size: 14px;
-  font-weight: 600;
+  font-size: var(--task-title-size);
+  font-weight: 400;
   line-height: 1.35;
 }
 
 .card h3.bold {
-  font-weight: 750;
+  font-weight: 600;
 }
 
 .card.done h3 {

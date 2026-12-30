@@ -81,7 +81,7 @@ function navigate(event: KeyboardEvent) {
   transition: color var(--motion-fast) ease;
 }
 
-.view-picker button[aria-pressed='true'] { color: var(--text-primary); font-weight: 650; }
+.view-picker button[aria-pressed='true'] { color: var(--text-primary); }
 .view-picker button:hover:enabled { color: var(--text-primary); }
 .view-picker button:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 1px; }
 .view-picker button:disabled { opacity: .55; cursor: default; }

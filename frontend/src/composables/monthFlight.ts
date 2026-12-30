@@ -89,6 +89,7 @@ function carry(flight: Flight, id: string, day: Mark, stop: Stop, origin: DOMRec
       // the same one-line footprint as a calendar event.
       const label = document.createElement('span')
       label.textContent = stop.chip.title
+      label.classList.toggle('bold', !!day.node.querySelector('h3.bold'))
       marker.append(label)
       const leave = outward ? delay + .025 : delay + .11
       const land = outward ? delay + .665 : delay + .64

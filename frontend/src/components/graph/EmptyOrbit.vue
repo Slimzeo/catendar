@@ -46,7 +46,7 @@ const portrait = computed(() => dayPortrait(props.day, []))
 .outer i { left: 100%; width: 1.6%; }
 .dateline { text-align: center; display: grid; gap: 6px; }
 .dateline span { font: 550 clamp(9px, 1.6cqh, 13px) var(--font-body, sans-serif); text-transform: uppercase; letter-spacing: .34em; }
-.dateline strong { font: 400 clamp(30px, 8cqh, 68px)/1.12 'Baskerville', Georgia, serif; letter-spacing: -.04em; }
+.dateline strong { font: 400 clamp(30px, 8cqh, 68px)/1.12 var(--font-display); letter-spacing: -.04em; }
 .dateline small { color: var(--orbit-muted); font-size: 12px; letter-spacing: .14em; }
 @media (prefers-reduced-motion: no-preference) {
   .quiet-orbit { animation: emerge .62s ease-out both; }

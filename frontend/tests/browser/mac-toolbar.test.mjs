@@ -228,6 +228,38 @@ test('native commands and the preview toolbar share live workspace state', async
 })
 
 for (const engine of [webkit, chromium]) {
+  test(`${engine.name()} clears the theme hint and button fill after pointer activation`, async () => {
+    const browser = await engine.launch()
+    try {
+      const page = await browser.newPage({ colorScheme: 'light', reducedMotion: 'no-preference' })
+      page.setDefaultTimeout(4500)
+      await page.addInitScript(seedMac, true)
+      await page.goto(server.resolvedUrls.local[0])
+      const button = page.getByRole('button', { name: /^Use (dark|light) theme$/ })
+      const hint = page.locator('.n-tooltip:visible')
+      const fill = () => button.evaluate(el => getComputedStyle(el).backgroundColor)
+      await page.locator('header.toolbar.system-menu').waitFor()
+      const idle = await fill()
+      for (const theme of ['dark', 'light']) {
+        await button.hover()
+        await hint.waitFor()
+        await button.click()
+        await page.waitForFunction(theme => document.documentElement.dataset.theme === theme &&
+          !document.documentElement.hasAttribute('data-theme-transition'), theme)
+        await hint.waitFor({ state: 'hidden' })
+        assert.equal(await fill(), idle)
+        await page.mouse.move(350, 325)
+        assert.equal(await fill(), idle)
+      }
+      await button.focus()
+      await page.keyboard.press('Space')
+      await page.waitForFunction(() => document.documentElement.dataset.theme === 'dark')
+      assert.ok(await button.evaluate(el => el === document.activeElement && el.matches(':focus-visible')))
+    } finally {
+      await browser.close()
+    }
+  })
+
   test(`${engine.name()} crossfades both themes with ripples and keeps the last choice`, async () => {
     const browser = await engine.launch()
     try {

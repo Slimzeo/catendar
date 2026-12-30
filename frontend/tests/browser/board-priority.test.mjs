@@ -11,10 +11,10 @@ after(async () => {
   if (server) await new Promise(resolve => server.httpServer.close(resolve))
 })
 
-function seedOrderedBoard() {
+function seedOrderedBoard(initialRows) {
   localStorage.setItem('catendar-home-view', 'board')
   const day = '2026-02-01'
-  let rows = JSON.parse(localStorage.getItem('fixture-rows') || 'null') ??
+  let rows = JSON.parse(localStorage.getItem('fixture-rows') || 'null') ?? initialRows ??
     [1,2,3,4,5,6].map(id => ({id, title: 'Studio task '+id, phase: id<5?'todo':'progressing', start:day, allDay:true, description:'', result:'', color:'#687386', bold:false}))
   window.priorityWrites = []
   window.phaseWrites = []
@@ -41,6 +41,32 @@ function seedOrderedBoard() {
     AISyncApp:{GetAISyncStatus:async()=>({state:'idle'}),GetConversationSync:async()=>({state:'idle'}),GetConversationActivity:async()=>[]}
   }}
 }
+
+test('Board uses the bundled text face and reserves heavier titles for explicit emphasis', async () => {
+  const browser = await webkit.launch()
+  try {
+    const page = await browser.newPage()
+    await page.clock.setFixedTime(new Date(2026, 1, 1, 12))
+    await page.addInitScript(seedOrderedBoard, [false, true].map((bold, i) => ({
+      id: i + 1, title: '月面照片 Studio', phase: 'todo', start: '2026-02-01', allDay: true,
+      description: '', result: '', color: '#687386', bold
+    })))
+    await page.goto(server.resolvedUrls.local[0])
+    const titles = page.locator('.card .edit-title')
+    await titles.nth(1).waitFor()
+    const styles = await titles.evaluateAll(async nodes => {
+      await document.fonts.ready
+      return Promise.all(nodes.map(async el => {
+        const { fontWeight, fontSize, fontFamily } = getComputedStyle(el)
+        const faces = await document.fonts.load(`${fontWeight} ${fontSize} ${fontFamily}`, el.innerText)
+        return [fontWeight, faces[0]?.family, faces[0]?.weight]
+      }))
+    })
+    assert.deepEqual(styles, [['400', 'Catendar WenKai', '400'], ['600', 'Catendar WenKai', '600']])
+  } finally {
+    await browser.close()
+  }
+})
 
 for (const engine of [webkit, chromium]) {
   test(engine.name() + ' preserves drop placement, whole-card tint, selection, reload and phase drags', async () => {

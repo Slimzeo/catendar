@@ -45,6 +45,8 @@ const compactQuery = window.matchMedia('(max-width: 720px)')
 const narrow = ref(compactQuery.matches)
 const compactMac = computed(() => isNativeMac.value && narrow.value)
 const menuOpen = ref(false)
+const showThemeHint = ref(false)
+const themeAction = computed(() => themeStore.isDark ? 'Use light theme' : 'Use dark theme')
 
 function updateWidth() {
   narrow.value = compactQuery.matches
@@ -101,7 +103,7 @@ const overflowOptions = computed(() => [
   ] : []),
   { key: 'show-time', label: themeStore.showTime ? 'Hide event times' : 'Show event times', run: () => themeStore.toggleShowTime() },
   { key: 'pin', label: isPinned.value ? 'Stop keeping on top' : 'Keep window on top', run: togglePin },
-  { key: 'theme', label: themeStore.isDark ? 'Use light theme' : 'Use dark theme', run: () => themeStore.toggleTheme() },
+  { key: 'theme', label: themeAction.value, run: toggleTheme },
   { key: 'settings', label: 'Settings', run: () => emit('settings') },
   {
     key: 'organize',
@@ -136,7 +138,7 @@ const desktopCommands = computed<Record<string, DesktopCommand>>(() => {
     month: view('month', 'Month'),
     today: { label: 'Go to Today', enabled: available && !isAtToday.value, run: () => calendarStore.goToToday() },
     'show-time': { label: 'Show Event Times', checked: themeStore.showTime, run: () => themeStore.toggleShowTime() },
-    theme: { label: 'Dark Appearance', checked: themeStore.isDark, run: () => themeStore.toggleTheme() },
+    theme: { label: 'Dark Appearance', checked: themeStore.isDark, run: toggleTheme },
     pin: { label: 'Keep Window on Top', checked: isPinned.value, run: togglePin }
   }
 })
@@ -154,6 +156,11 @@ function togglePin() {
   if (setAlwaysOnTop(nextState)) {
     isPinned.value = nextState
   }
+}
+
+function toggleTheme() {
+  showThemeHint.value = false
+  themeStore.toggleTheme()
 }
 
 function handleOverflowSelect(key: string) {
@@ -302,14 +309,16 @@ function handleOverflowSelect(key: string) {
         {{ isPinned ? 'Stop keeping on top' : 'Keep window on top' }}
       </n-tooltip>
 
-      <n-tooltip trigger="hover" :keep-alive-on-hover="false" style="pointer-events: none">
+      <!-- Finishing a view transition can replay mouseenter under a stationary pointer. -->
+      <n-tooltip :show="showThemeHint" trigger="manual" style="pointer-events: none">
         <template #trigger>
-          <n-button
-            quaternary
-            circle
-            size="small"
-            :aria-label="themeStore.isDark ? 'Use light theme' : 'Use dark theme'"
-            @click="themeStore.toggleTheme"
+          <button
+            type="button"
+            class="theme-switch"
+            :aria-label="themeAction"
+            @pointermove="showThemeHint = true"
+            @pointerleave="showThemeHint = false"
+            @click="toggleTheme"
           >
             <svg v-if="themeStore.isDark" viewBox="0 0 20 20" aria-hidden="true">
               <circle cx="10" cy="10" r="3.5" />
@@ -318,9 +327,9 @@ function handleOverflowSelect(key: string) {
             <svg v-else viewBox="0 0 20 20" aria-hidden="true">
               <path d="M16.8 12.2A7 7 0 0 1 7.8 3.2 7 7 0 1 0 16.8 12.2Z" />
             </svg>
-          </n-button>
+          </button>
         </template>
-        {{ themeStore.isDark ? 'Use light theme' : 'Use dark theme' }}
+        {{ themeAction }}
       </n-tooltip>
 
       <n-tooltip trigger="hover" :keep-alive-on-hover="false" style="pointer-events: none">
@@ -455,7 +464,7 @@ function handleOverflowSelect(key: string) {
   color: var(--text-primary);
   font-family: var(--font-display);
   font-size: 17px;
-  font-weight: 650;
+  font-weight: 500;
   letter-spacing: -0.025em;
   line-height: 1.2;
   text-align: center;
@@ -470,9 +479,25 @@ function handleOverflowSelect(key: string) {
   gap: 4px;
 }
 
+.theme-switch,
 .toolbar :deep(.n-button) {
   min-width: 34px;
 }
+
+.theme-switch {
+  display: inline-grid;
+  place-items: center;
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  color: var(--text-secondary);
+  background: transparent;
+  cursor: pointer;
+}
+
+.theme-switch:hover { color: var(--primary-color); }
+.theme-switch:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 1px; }
 
 .toolbar :deep(.n-button.active) {
   background: var(--primary-muted);
@@ -622,6 +647,7 @@ function handleOverflowSelect(key: string) {
     gap: 0;
   }
 
+  .theme-switch,
   .toolbar :deep(.n-button) {
     min-width: 28px;
   }

@@ -1,10 +1,27 @@
+/* The two real weights are bundled for offline use. Match heavier UI
+   labels to Medium so the browser never needs to thicken the strokes. */
+@font-face {
+  font-family: "Catendar WenKai";
+  src: url("/fonts/wenkai-regular.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Catendar WenKai";
+  src: url("/fonts/wenkai-medium.woff2") format("woff2");
+  font-weight: 600;
+  font-display: swap;
+}
+
 :root {
   color-scheme: light;
   font-synthesis: none;
   line-break: strict;
 
-  --font-display: "Avenir Next", "Segoe UI Variable Display", "PingFang SC", "Microsoft YaHei UI", sans-serif;
-  --font-body: "Avenir Next", "Segoe UI Variable Text", "PingFang SC", "Microsoft YaHei UI", sans-serif;
+  --font-body: "Catendar WenKai", "LXGW WenKai", "Kaiti SC", "Avenir Next", "PingFang SC", "Microsoft YaHei UI", sans-serif;
+  --font-display: var(--font-body);
+  --task-title-size: 15px;
   --motion-fast: 120ms;
   --motion-normal: 180ms;
   --ease-out: cubic-bezier(.2, .75, .25, 1);
@@ -251,11 +268,12 @@ a {
   left: 14px;
   top: 50%;
   transform: translateY(-50%);
-  font-size: 14px;
-  font-weight: 600;
+  font-size: var(--task-title-size);
+  font-weight: 400;
   max-width: min(17vw, 190px);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   color: var(--text-primary);
 }
+.task-flight [data-flight-id] span.bold { font-weight: 600; }

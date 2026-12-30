@@ -283,14 +283,14 @@ function handleEventKeydown(event: KeyboardEvent, calendarEvent: CalendarEvent) 
   overflow: hidden;
   color: var(--text-primary);
   font-size: 14px;
-  font-weight: 550;
+  font-weight: 400;
   line-height: 1.4;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .event-row h3.bold {
-  font-weight: 750;
+  font-weight: 600;
 }
 
 .event-description {
