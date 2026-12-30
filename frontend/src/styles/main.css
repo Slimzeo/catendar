@@ -126,20 +126,78 @@ a {
   color: var(--text-primary);
 }
 
-::view-transition-old(root) {
-  animation: theme-fade-out 150ms ease both;
+/* The old page peels away along x + y = progress * (width + height).
+   Its crease travels through the same point on every window aspect ratio. */
+:root[data-theme-turn] {
+  --turn-duration: 620ms;
+  --turn-motion: var(--turn-duration) cubic-bezier(.42, .045, .24, 1) both;
+  --turn-span: calc(100vw + 100vh);
+  --paper-back: #393543;
+  --paper-edge: #655e73;
 }
 
-::view-transition-new(root) {
-  animation: theme-fade-in 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+:root[data-theme-turn][data-theme="dark"] {
+  --paper-back: #d1cddc;
+  --paper-edge: #fdfbff;
 }
 
-@keyframes theme-fade-out {
-  to { opacity: 0.72; }
+/* Capture final colors, without a second fade inside the turning page. */
+:root[data-theme-turn] * { transition-duration: 0s !important; }
+:root[data-theme-turn]::view-transition { pointer-events: none; }
+:root[data-theme-turn]::view-transition-group(root),
+:root[data-theme-turn]::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
 }
 
-@keyframes theme-fade-in {
-  from { opacity: 0; }
+:root[data-theme-turn]::view-transition-old(root) {
+  z-index: 1;
+  mix-blend-mode: normal;
+  animation: theme-page-turn var(--turn-motion);
+}
+
+@keyframes theme-page-turn {
+  from { clip-path: polygon(0 0, 0 0, 200vmax 0, 0 200vmax); }
+  to { clip-path: polygon(0 var(--turn-span), var(--turn-span) 0, 200vmax 0, 0 200vmax); }
+}
+
+/* Give the crease its own thin layer above both snapshots. */
+:root[data-theme-turn]::after {
+  content: "";
+  position: fixed;
+  inset: 0 auto auto 0;
+  width: 1px;
+  height: 1px;
+  pointer-events: none;
+  view-transition-name: paper-fold;
+}
+
+::view-transition-group(paper-fold) {
+  z-index: 2;
+  width: clamp(108px, 16vmin, 180px);
+  height: var(--turn-span);
+  transform-origin: center;
+  animation: theme-fold-travel var(--turn-motion);
+}
+::view-transition-image-pair(paper-fold) {
+  background:
+    radial-gradient(ellipse 27% 49% at 100% 50%,
+      var(--paper-edge), var(--paper-back) 98%, rgb(18 14 30 / 30%) 101%,
+      rgb(18 14 30 / 11%) 160%, transparent 290%) left / 50% 100% no-repeat,
+    linear-gradient(to right, var(--paper-edge), rgb(127 114 155 / 16%) 15%,
+      transparent 38%) right / calc(50% + 1px) 100% no-repeat;
+  animation: theme-fold-lift var(--turn-duration) ease-in-out both;
+}
+::view-transition-new(paper-fold) { animation: none; }
+
+@keyframes theme-fold-travel {
+  from { transform: translate(-50%, -50%) rotate(45deg); }
+  to { transform: translate(calc(100vw - 50%), calc(100vh - 50%)) rotate(45deg); }
+}
+
+@keyframes theme-fold-lift {
+  0%, 100% { transform: scaleX(0); }
+  40% { transform: scaleX(1); }
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -68,24 +68,47 @@ export const useThemeStore = defineStore('theme', () => {
     document.documentElement.dataset.theme = isDark.value ? 'dark' : 'light'
   }
 
+  // A second command can arrive before WebKit takes the first snapshot.
+  let requestedDark = isDark.value
+  let activeTurn: ViewTransition | undefined
+
   function toggleTheme() {
-    const updateTheme = async () => {
-      isDark.value = !isDark.value
-      localStorage.setItem(THEME_KEY, isDark.value ? 'dark' : 'light')
+    requestedDark = !requestedDark
+    const root = document.documentElement
+    activeTurn?.skipTransition()
+    activeTurn = undefined
+    delete root.dataset.themeTurn
+    if (requestedDark === isDark.value) return
+
+    function updateTheme() {
+      isDark.value = requestedDark
       applyTheme()
-      await nextTick()
+      try {
+        localStorage.setItem(THEME_KEY, isDark.value ? 'dark' : 'light')
+      } catch {
+        // Keep the chosen appearance for this session if storage is full.
+      }
     }
 
-    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    const transitionDocument = document as Document & {
-      startViewTransition?: (update: () => Promise<void>) => unknown
-    }
-
-    if (reduceMotion || !transitionDocument.startViewTransition) {
-      void updateTheme()
+    if (!document.startViewTransition || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      updateTheme()
       return
     }
-    transitionDocument.startViewTransition(updateTheme)
+
+    const turn = document.startViewTransition(async () => {
+      if (activeTurn !== turn) return
+      root.dataset.themeTurn = ''
+      updateTheme()
+      await nextTick()
+    })
+    activeTurn = turn
+    // A skipped transition rejects ready but still runs its update callback.
+    void turn.ready.catch(() => {})
+    void turn.finished.then(() => {
+      if (activeTurn !== turn) return
+      activeTurn = undefined
+      delete root.dataset.themeTurn
+    })
   }
 
   function toggleShowTime() {

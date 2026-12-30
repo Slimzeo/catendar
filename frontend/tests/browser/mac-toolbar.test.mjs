@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { after, before, test } from 'node:test'
-import { webkit } from 'playwright-core'
+import { chromium, webkit } from 'playwright-core'
 import { preview } from 'vite'
 
 let server
@@ -224,6 +224,76 @@ test('native commands and the preview toolbar share live workspace state', async
     await browser.close()
   }
 })
+
+for (const engine of [webkit, chromium]) {
+  test(`${engine.name()} turns the page for both theme commands and keeps the last choice`, async () => {
+    const browser = await engine.launch()
+    try {
+      const page = await browser.newPage({ colorScheme: 'light', reducedMotion: 'no-preference' })
+      const errors = []
+      page.on('pageerror', error => errors.push(error.message))
+      await page.addInitScript(seedMac, true)
+      await page.goto(server.resolvedUrls.local[0])
+      await page.locator('header.toolbar.system-menu').waitFor()
+      await page.evaluate(() => {
+        const start = document.startViewTransition.bind(document)
+        window.turns = []
+        document.startViewTransition = (...args) => {
+          const turn = start(...args)
+          window.turns.push(turn)
+          return turn
+        }
+      })
+      const checkTheme = theme => page.waitForFunction(value =>
+        document.documentElement.dataset.theme === value && localStorage.getItem('catendar-theme') === value &&
+        window.testMenu.items.theme.checked === (value === 'dark') &&
+        !document.documentElement.hasAttribute('data-theme-turn'), theme, { timeout: 4000 })
+      const animation = () => page.evaluate(async () => {
+        const turn = window.turns.at(-1)
+        await turn.ready
+        const name = getComputedStyle(document.documentElement, '::view-transition-old(root)').animationName
+        await turn.finished
+        return name
+      })
+
+      await page.getByRole('button', { name: 'Use dark theme' }).click()
+      assert.equal(await animation(), 'theme-page-turn')
+      await checkTheme('dark')
+      await page.evaluate(() => window.testMenu.select('theme'))
+      assert.equal(await animation(), 'theme-page-turn')
+      await checkTheme('light')
+
+      // Interrupt an active turn as well as one still waiting for its first snapshot.
+      await page.evaluate(async () => {
+        window.testMenu.select('theme')
+        await window.turns.at(-1).ready
+        window.testMenu.select('theme')
+        await window.turns.at(-1).finished
+      })
+      await checkTheme('light')
+      await page.evaluate(async () => {
+        window.testMenu.select('theme')
+        window.testMenu.select('theme')
+        await Promise.all(window.turns.map(turn => turn.finished))
+      })
+      await checkTheme('light')
+      const count = await page.evaluate(() => window.turns.length)
+      await page.emulateMedia({ reducedMotion: 'reduce' })
+      await page.getByRole('button', { name: 'Use dark theme' }).click()
+      await checkTheme('dark')
+      assert.equal(await page.evaluate(() => window.turns.length), count)
+      await page.emulateMedia({ reducedMotion: 'no-preference' })
+      await page.evaluate(() => {
+        document.startViewTransition = undefined
+        window.testMenu.select('theme')
+      })
+      await checkTheme('light')
+      assert.deepEqual(errors, [])
+    } finally {
+      await browser.close()
+    }
+  })
+}
 
 test('three view segments and the cat menu in the title bar work across native workspaces', async () => {
   const browser = await webkit.launch()
