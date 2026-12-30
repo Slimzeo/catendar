@@ -248,19 +248,25 @@ for (const engine of [webkit, chromium]) {
         document.documentElement.dataset.theme === value && localStorage.getItem('catendar-theme') === value &&
         window.testMenu.items.theme.checked === (value === 'dark') &&
         !document.documentElement.hasAttribute('data-theme-turn'), theme, { timeout: 4000 })
-      const animation = () => page.evaluate(async () => {
-        const turn = window.turns.at(-1)
-        await turn.ready
-        const name = getComputedStyle(document.documentElement, '::view-transition').animationName
-        await turn.finished
-        return name
-      })
+      const checkTurn = async () => {
+        const { name, mask } = await page.evaluate(async () => {
+          const turn = window.turns.at(-1)
+          await turn.ready
+          const root = document.documentElement
+          const name = getComputedStyle(root, '::view-transition').animationName
+          const mask = getComputedStyle(root, '::view-transition-old(root)').maskImage
+          await turn.finished
+          return { name, mask }
+        })
+        assert.equal(name, 'theme-page-turn')
+        assert.match(mask, /radial-gradient/, 'the page should peel along a soft arc')
+      }
 
       await page.getByRole('button', { name: 'Use dark theme' }).click()
-      assert.equal(await animation(), 'theme-page-turn')
+      await checkTurn()
       await checkTheme('dark')
       await page.evaluate(() => window.testMenu.select('theme'))
-      assert.equal(await animation(), 'theme-page-turn')
+      await checkTurn()
       await checkTheme('light')
 
       // Interrupt an active turn as well as one still waiting for its first snapshot.

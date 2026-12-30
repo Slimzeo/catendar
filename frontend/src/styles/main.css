@@ -134,22 +134,26 @@ a {
   initial-value: 0;
 }
 
-:root[data-theme-turn] {
-  --turn-span: calc(100vw + 100vh);
-  --paper-back: #393543;
-  --paper-edge: #655e73;
-}
-
-:root[data-theme-turn][data-theme="dark"] {
-  --paper-back: #d1cddc;
-  --paper-edge: #fdfbff;
-}
-
 /* Capture final colors, without a second fade inside the turning page. */
 :root[data-theme-turn] * { transition-duration: 0s !important; }
 :root[data-theme-turn]::view-transition {
   pointer-events: none;
-  animation: theme-page-turn 620ms cubic-bezier(.42, .045, .24, 1) both;
+  animation: theme-page-turn 700ms cubic-bezier(.36, .18, .56, .86) both;
+
+  /* Move the ellipse origin sideways as the page lifts. At the diagonal
+     point (p, p) both normalized distances are 1/√2, so the arc always
+     passes through that point, even in a tall window. */
+  --p: var(--turn-progress);
+  --lift: calc(4 * var(--p) * (1 - var(--p)));
+  --cx: calc(-36vw - 127vw * var(--p) * var(--p));
+  --cy: calc(-90vh + 61vh * var(--p));
+  --rx: calc((100vw * var(--p) - var(--cx)) * 1.414214);
+  --ry: calc((100vh * var(--p) - var(--cy)) * 1.414214);
+  --curve: ellipse var(--rx) var(--ry) at var(--cx) var(--cy);
+
+  /* Soften the edge at full lift and clear both corners completely. */
+  --feather: calc(1vmax + 4.4vmax * var(--lift));
+  --edge: calc(100% + (var(--p) - .5) * 3.6vmax);
 }
 
 @keyframes theme-page-turn {
@@ -158,21 +162,24 @@ a {
 }
 
 :root[data-theme-turn]::view-transition-group(root),
-:root[data-theme-turn]::view-transition-new(root) {
-  animation: none;
-  mix-blend-mode: normal;
-}
-
-/* Keep the old sheet below the line x + y = progress * (width + height). */
+:root[data-theme-turn]::view-transition-new(root),
 :root[data-theme-turn]::view-transition-old(root) {
-  --cut: calc(var(--turn-progress) * var(--turn-span));
-  z-index: 1;
   animation: none;
   mix-blend-mode: normal;
-  clip-path: polygon(0 var(--cut), var(--cut) 0, 200vmax 0, 0 200vmax);
 }
 
-/* Give the crease its own thin layer above both snapshots. */
+:root[data-theme-turn]::view-transition-old(root) {
+  z-index: 1;
+  mask-image: radial-gradient(var(--curve),
+    transparent calc(var(--edge) - var(--feather) * 1.6),
+    rgb(0 0 0 / 11%) calc(var(--edge) - var(--feather) * .55),
+    rgb(0 0 0 / 28%) calc(var(--edge) - var(--feather) * .16),
+    rgb(0 0 0 / 74%) calc(var(--edge) + var(--feather) * .12),
+    rgb(0 0 0 / 91%) calc(var(--edge) + var(--feather) * .44),
+    #000 calc(var(--edge) + var(--feather)));
+}
+
+/* Shade the two sides of the arc without covering text with a solid rim. */
 :root[data-theme-turn]::after {
   content: "";
   position: fixed;
@@ -185,22 +192,19 @@ a {
 
 ::view-transition-group(paper-fold) {
   z-index: 2;
-  width: clamp(108px, 16vmin, 180px);
-  height: var(--turn-span);
-  transform-origin: center;
+  width: 100vw;
+  height: 100vh;
   animation: none;
-  transform: translate(calc(100vw * var(--turn-progress) - 50%),
-                       calc(100vh * var(--turn-progress) - 50%)) rotate(45deg);
 }
 ::view-transition-image-pair(paper-fold) {
-  background:
-    radial-gradient(ellipse 27% 49% at 100% 50%,
-      var(--paper-edge), var(--paper-back) 98%, rgb(18 14 30 / 30%) 101%,
-      rgb(18 14 30 / 11%) 160%, transparent 290%) left / 50% 100% no-repeat,
-    linear-gradient(to right, var(--paper-edge), rgb(127 114 155 / 16%) 15%,
-      transparent 38%) right / calc(50% + 1px) 100% no-repeat;
-  /* The roll is widest halfway across and flat at either corner. */
-  transform: scaleX(calc(4 * var(--turn-progress) * (1 - var(--turn-progress))));
+  opacity: var(--lift);
+  background: radial-gradient(var(--curve),
+    transparent calc(var(--edge) - var(--feather) * 2),
+    rgb(26 14 55 / 13%) calc(var(--edge) - var(--feather) * .52),
+    rgb(134 112 172 / 13%) calc(var(--edge) - var(--feather) * .12),
+    rgb(226 218 255 / 24%) calc(var(--edge) + var(--feather) * .12),
+    rgb(194 172 255 / 9%) calc(var(--edge) + var(--feather) * .5),
+    transparent calc(var(--edge) + var(--feather) * 1.3));
 }
 ::view-transition-new(paper-fold) { animation: none; }
 
