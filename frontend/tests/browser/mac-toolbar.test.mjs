@@ -104,6 +104,8 @@ test('Mac window keeps the date and month controls reachable at its minimum widt
 async function checkMacToolbar(page, toolbar, width, month = false) {
   await page.setViewportSize({ width, height: 550 })
   await page.waitForFunction(w => matchMedia(`(width: ${w}px)`).matches, width)
+  // WebKit can report the new viewport before painting the responsive toolbar.
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
   const { cat, nav, actions, labels, controls } = await toolbar.evaluate(el => {
     const box = node => node.getBoundingClientRect().toJSON()
     const utilities = [...el.querySelectorAll('.toolbar-actions button')].filter(b => b.getClientRects().length)
@@ -238,6 +240,8 @@ for (const engine of [webkit, chromium]) {
       await page.evaluate(() => {
         const start = document.startViewTransition.bind(document)
         window.themeTransitions = []
+        window.originalRandom = Math.random
+        Math.random = () => .2
         document.startViewTransition = (...args) => {
           const transition = start(...args)
           window.themeTransitions.push(transition)
@@ -249,33 +253,46 @@ for (const engine of [webkit, chromium]) {
         return root.dataset.theme === value && localStorage.getItem('catendar-theme') === value &&
           window.testMenu.items.theme.checked === (value === 'dark') &&
           !root.hasAttribute('data-theme-transition') &&
+          !Array.from(root.style).some(key => key.startsWith('--ripple-')) &&
           !document.getAnimations().some(animation => animation.animationName === 'theme-ink-spread')
       }, theme, { timeout: 4000 })
       const checkInk = async () => {
-        const { name, mask, column, row } = await page.evaluate(async () => {
+        const { name, mask, column, row, origin, later } = await page.evaluate(async () => {
           const transition = window.themeTransitions.at(-1)
           await transition.ready
           const root = document.documentElement
           const name = getComputedStyle(root, '::view-transition').animationName
+          const origin = root.style.getPropertyValue('--ripple-a-x')
+          Math.random = () => .5
           // At 29% the fractional frame 13.92 must wrap cleanly to row 2, column 0.
           const animation = document.getAnimations().find(a => a.animationName === name)
           animation.currentTime = animation.effect.getTiming().duration * .29
           const oldView = getComputedStyle(root, '::view-transition-old(root)')
           const mask = oldView.maskImage
-          const [x, y] = oldView.maskPosition.split(' ').map(parseFloat)
+          const [x, y] = oldView.maskPosition.split(',')[0].split(' ').map(parseFloat)
+          await new Promise(requestAnimationFrame)
+          const later = root.style.getPropertyValue('--ripple-a-x')
+          Math.random = window.originalRandom
           await transition.finished
-          return { name, mask, column: -x / innerWidth, row: -y / innerHeight }
+          return { name, mask, column: -x / innerWidth, row: -y / innerHeight, origin, later }
         })
         assert.equal(name, 'theme-ink-spread')
         assert.ok(Math.abs(column) < .02 && Math.abs(row - 2) < .05, 'no seam at the row boundary')
         assert.match(mask, /\burl\(/, 'the old theme should use an ink texture as its mask')
+        assert.match(mask, /radial-gradient\(/, 'the ink mask should also include ripples')
+        assert.ok(origin)
+        assert.equal(later, origin, 'the ripple origin should stay fixed within one transition')
+        return origin
       }
 
       await page.getByRole('button', { name: 'Use dark theme' }).click()
-      await checkInk()
+      const firstOrigin = await checkInk()
       await checkTheme('dark')
-      await page.evaluate(() => window.testMenu.select('theme'))
-      await checkInk()
+      await page.evaluate(() => {
+        Math.random = () => .8
+        window.testMenu.select('theme')
+      })
+      assert.notEqual(await checkInk(), firstOrigin, 'each transition should sample a new ripple origin')
       await checkTheme('light')
 
       // Interrupt an active spread as well as one still waiting for its first snapshot.

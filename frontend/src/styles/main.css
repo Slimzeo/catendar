@@ -153,14 +153,37 @@ a {
 
 :root[data-theme-transition]::view-transition-old(root) {
   z-index: 1;
-  mask-image: url('../assets/ink-spread.png');
+  /* Two faint ripples reveal the new color through the same mask. They
+     disappear into the wash naturally, without moving or blurring the UI. */
+  --progress: calc(var(--ink-progress) / 48);
+  --a: clamp(0, (var(--progress) - var(--ripple-a-start)) / .32, 1);
+  --b: clamp(0, (var(--progress) - var(--ripple-b-start)) / .32, 1);
+  --ra: calc(var(--ripple-a-radius) * var(--a) * (2 - var(--a)));
+  --rb: calc(var(--ripple-b-radius) * var(--b) * (2 - var(--b)));
+  --wa: calc(var(--ripple-a-strength) * 4 * var(--a) * (1 - var(--a)));
+  --wb: calc(var(--ripple-b-strength) * 4 * var(--b) * (1 - var(--b)));
+  mask-image:
+    url('../assets/ink-spread.png'),
+    radial-gradient(circle at var(--ripple-a-x) var(--ripple-a-y),
+      #000 calc(var(--ra) - 6vmin),
+      rgb(0 0 0 / calc(1 - .36 * var(--wa))) calc(var(--ra) - 4vmin),
+      #000 calc(var(--ra) - 2.4vmin),
+      rgb(0 0 0 / calc(1 - var(--wa))) var(--ra),
+      #000 calc(var(--ra) + 2.8vmin)),
+    radial-gradient(circle at var(--ripple-b-x) var(--ripple-b-y),
+      #000 calc(var(--rb) - 6vmin),
+      rgb(0 0 0 / calc(1 - .36 * var(--wb))) calc(var(--rb) - 4vmin),
+      #000 calc(var(--rb) - 2.4vmin),
+      rgb(0 0 0 / calc(1 - var(--wb))) var(--rb),
+      #000 calc(var(--rb) + 2.8vmin));
+  mask-composite: intersect;
   mask-repeat: no-repeat;
   /* Snap before splitting into rows and columns. Fractional offsets show
      two frames at once. A half-percent inset avoids sampling adjacent tiles. */
   --frame: round(nearest, var(--ink-progress), 1);
-  mask-size: 707vw 707vh;
+  mask-size: 707vw 707vh, 100% 100%, 100% 100%;
   mask-position: calc(-.5vw - 101vw * mod(var(--frame), 7))
-                 calc(-.5vh - 101vh * round(down, var(--frame) / 7, 1));
+                 calc(-.5vh - 101vh * round(down, var(--frame) / 7, 1)), 0 0, 0 0;
 }
 
 @media (prefers-reduced-motion: reduce) {

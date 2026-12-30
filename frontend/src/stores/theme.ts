@@ -48,6 +48,31 @@ function prefersDarkTheme(): boolean {
   return window.matchMedia('(prefers-color-scheme: dark)').matches
 }
 
+// Sample once per change so the waves can travel without frame-to-frame jitter.
+function seedRipples(style: CSSStyleDeclaration) {
+  const keys: string[] = []
+  const between = (low: number, high: number) => low + Math.random() * (high - low)
+  const side = Math.random() < .5 ? -1 : 1
+  for (const id of ['a', 'b']) {
+    const start = id === 'a' ? between(.21, .34) : between(.48, .62)
+    const offset = between(.06, .18) * (id === 'a' ? side : -side)
+    // Place the drop just ahead of the wash, on alternating sides of the diagonal.
+    const values = {
+      x: (start + .10 + offset) * 100 + '%',
+      y: (start + .10 - offset) * 100 + '%',
+      start: String(start),
+      radius: between(24, 33) + 'vmin',
+      strength: String(between(.13, .21))
+    }
+    for (const [name, value] of Object.entries(values)) {
+      const key = `--ripple-${id}-${name}`
+      style.setProperty(key, value)
+      keys.push(key)
+    }
+  }
+  return () => keys.forEach(key => style.removeProperty(key))
+}
+
 export const useThemeStore = defineStore('theme', () => {
   const isDark = ref(prefersDarkTheme())
   const showTime = ref(localStorage.getItem(SHOW_TIME_KEY) !== 'false')
@@ -71,13 +96,20 @@ export const useThemeStore = defineStore('theme', () => {
   // A second command can arrive before WebKit takes the first snapshot.
   let requestedDark = isDark.value
   let activeTransition: ViewTransition | undefined
+  let clearRipples: (() => void) | undefined
+
+  function finishTransition() {
+    activeTransition = undefined
+    clearRipples?.()
+    clearRipples = undefined
+    delete document.documentElement.dataset.themeTransition
+  }
 
   function toggleTheme() {
     requestedDark = !requestedDark
     const root = document.documentElement
     activeTransition?.skipTransition()
-    activeTransition = undefined
-    delete root.dataset.themeTransition
+    finishTransition()
     if (requestedDark === isDark.value) return
 
     function updateTheme() {
@@ -98,6 +130,7 @@ export const useThemeStore = defineStore('theme', () => {
 
     const transition = document.startViewTransition(async () => {
       if (activeTransition !== transition) return
+      clearRipples = seedRipples(root.style)
       root.dataset.themeTransition = ''
       updateTheme()
       await nextTick()
@@ -106,9 +139,7 @@ export const useThemeStore = defineStore('theme', () => {
     // A skipped transition rejects ready but still runs its update callback.
     void transition.ready.catch(() => {})
     void transition.finished.then(() => {
-      if (activeTransition !== transition) return
-      activeTransition = undefined
-      delete root.dataset.themeTransition
+      if (activeTransition === transition) finishTransition()
     })
   }
 
