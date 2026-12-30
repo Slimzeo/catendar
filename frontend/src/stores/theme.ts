@@ -70,14 +70,14 @@ export const useThemeStore = defineStore('theme', () => {
 
   // A second command can arrive before WebKit takes the first snapshot.
   let requestedDark = isDark.value
-  let activeTurn: ViewTransition | undefined
+  let activeTransition: ViewTransition | undefined
 
   function toggleTheme() {
     requestedDark = !requestedDark
     const root = document.documentElement
-    activeTurn?.skipTransition()
-    activeTurn = undefined
-    delete root.dataset.themeTurn
+    activeTransition?.skipTransition()
+    activeTransition = undefined
+    delete root.dataset.themeTransition
     if (requestedDark === isDark.value) return
 
     function updateTheme() {
@@ -90,24 +90,25 @@ export const useThemeStore = defineStore('theme', () => {
       }
     }
 
-    if (!document.startViewTransition || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    if (!document.startViewTransition || window.matchMedia('(prefers-reduced-motion: reduce)').matches ||
+        !CSS.supports('mask-position', 'calc(1px * mod(round(down, 2.5, 1), 2)) 0')) {
       updateTheme()
       return
     }
 
-    const turn = document.startViewTransition(async () => {
-      if (activeTurn !== turn) return
-      root.dataset.themeTurn = ''
+    const transition = document.startViewTransition(async () => {
+      if (activeTransition !== transition) return
+      root.dataset.themeTransition = ''
       updateTheme()
       await nextTick()
     })
-    activeTurn = turn
+    activeTransition = transition
     // A skipped transition rejects ready but still runs its update callback.
-    void turn.ready.catch(() => {})
-    void turn.finished.then(() => {
-      if (activeTurn !== turn) return
-      activeTurn = undefined
-      delete root.dataset.themeTurn
+    void transition.ready.catch(() => {})
+    void transition.finished.then(() => {
+      if (activeTransition !== transition) return
+      activeTransition = undefined
+      delete root.dataset.themeTransition
     })
   }
 

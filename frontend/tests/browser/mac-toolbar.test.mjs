@@ -226,7 +226,7 @@ test('native commands and the preview toolbar share live workspace state', async
 })
 
 for (const engine of [webkit, chromium]) {
-  test(`${engine.name()} turns the page for both theme commands and keeps the last choice`, async () => {
+  test(`${engine.name()} spreads ink for both theme commands and keeps the last choice`, async () => {
     const browser = await engine.launch()
     try {
       const page = await browser.newPage({ colorScheme: 'light', reducedMotion: 'no-preference' })
@@ -237,57 +237,66 @@ for (const engine of [webkit, chromium]) {
       await page.locator('header.toolbar.system-menu').waitFor()
       await page.evaluate(() => {
         const start = document.startViewTransition.bind(document)
-        window.turns = []
+        window.themeTransitions = []
         document.startViewTransition = (...args) => {
-          const turn = start(...args)
-          window.turns.push(turn)
-          return turn
+          const transition = start(...args)
+          window.themeTransitions.push(transition)
+          return transition
         }
       })
-      const checkTheme = theme => page.waitForFunction(value =>
-        document.documentElement.dataset.theme === value && localStorage.getItem('catendar-theme') === value &&
-        window.testMenu.items.theme.checked === (value === 'dark') &&
-        !document.documentElement.hasAttribute('data-theme-turn'), theme, { timeout: 4000 })
-      const checkTurn = async () => {
-        const { name, mask } = await page.evaluate(async () => {
-          const turn = window.turns.at(-1)
-          await turn.ready
+      const checkTheme = theme => page.waitForFunction(value => {
+        const root = document.documentElement
+        return root.dataset.theme === value && localStorage.getItem('catendar-theme') === value &&
+          window.testMenu.items.theme.checked === (value === 'dark') &&
+          !root.hasAttribute('data-theme-transition') &&
+          !document.getAnimations().some(animation => animation.animationName === 'theme-ink-spread')
+      }, theme, { timeout: 4000 })
+      const checkInk = async () => {
+        const { name, mask, column, row } = await page.evaluate(async () => {
+          const transition = window.themeTransitions.at(-1)
+          await transition.ready
           const root = document.documentElement
           const name = getComputedStyle(root, '::view-transition').animationName
-          const mask = getComputedStyle(root, '::view-transition-old(root)').maskImage
-          await turn.finished
-          return { name, mask }
+          // At 29% the fractional frame 13.92 must wrap cleanly to row 2, column 0.
+          const animation = document.getAnimations().find(a => a.animationName === name)
+          animation.currentTime = animation.effect.getTiming().duration * .29
+          const oldView = getComputedStyle(root, '::view-transition-old(root)')
+          const mask = oldView.maskImage
+          const [x, y] = oldView.maskPosition.split(' ').map(parseFloat)
+          await transition.finished
+          return { name, mask, column: -x / innerWidth, row: -y / innerHeight }
         })
-        assert.equal(name, 'theme-page-turn')
-        assert.match(mask, /radial-gradient/, 'the page should peel along a soft arc')
+        assert.equal(name, 'theme-ink-spread')
+        assert.ok(Math.abs(column) < .02 && Math.abs(row - 2) < .05, 'no seam at the row boundary')
+        assert.match(mask, /\burl\(/, 'the old theme should use an ink texture as its mask')
       }
 
       await page.getByRole('button', { name: 'Use dark theme' }).click()
-      await checkTurn()
+      await checkInk()
       await checkTheme('dark')
       await page.evaluate(() => window.testMenu.select('theme'))
-      await checkTurn()
+      await checkInk()
       await checkTheme('light')
 
-      // Interrupt an active turn as well as one still waiting for its first snapshot.
+      // Interrupt an active spread as well as one still waiting for its first snapshot.
       await page.evaluate(async () => {
         window.testMenu.select('theme')
-        await window.turns.at(-1).ready
+        await window.themeTransitions.at(-1).ready
         window.testMenu.select('theme')
-        await window.turns.at(-1).finished
+        await window.themeTransitions.at(-1).finished
       })
       await checkTheme('light')
       await page.evaluate(async () => {
         window.testMenu.select('theme')
         window.testMenu.select('theme')
-        await Promise.all(window.turns.map(turn => turn.finished))
+        await Promise.all(window.themeTransitions.map(transition => transition.finished))
       })
       await checkTheme('light')
-      const count = await page.evaluate(() => window.turns.length)
+      const count = await page.evaluate(() => window.themeTransitions.length)
       await page.emulateMedia({ reducedMotion: 'reduce' })
       await page.getByRole('button', { name: 'Use dark theme' }).click()
       await checkTheme('dark')
-      assert.equal(await page.evaluate(() => window.turns.length), count)
+      assert.equal(await page.evaluate(() => window.themeTransitions.length), count)
       await page.emulateMedia({ reducedMotion: 'no-preference' })
       await page.evaluate(() => {
         document.startViewTransition = undefined

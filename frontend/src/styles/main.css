@@ -126,87 +126,42 @@ a {
   color: var(--text-primary);
 }
 
-/* Animate one value on the snapshot tree. WebKit can otherwise composite
-   a moving crease a frame ahead of the clipped page during a fast turn. */
-@property --turn-progress {
+/* Each tile in the 7 × 7 alpha mask reveals more of the incoming theme. */
+@property --ink-progress {
   syntax: "<number>";
   inherits: true;
   initial-value: 0;
 }
 
-/* Capture final colors, without a second fade inside the turning page. */
-:root[data-theme-turn] * { transition-duration: 0s !important; }
-:root[data-theme-turn]::view-transition {
+:root[data-theme-transition] * { transition-duration: 0s !important; }
+:root[data-theme-transition]::view-transition {
   pointer-events: none;
-  animation: theme-page-turn 700ms cubic-bezier(.36, .18, .56, .86) both;
-
-  /* Move the ellipse origin sideways as the page lifts. At the diagonal
-     point (p, p) both normalized distances are 1/√2, so the arc always
-     passes through that point, even in a tall window. */
-  --p: var(--turn-progress);
-  --lift: calc(4 * var(--p) * (1 - var(--p)));
-  --cx: calc(-36vw - 127vw * var(--p) * var(--p));
-  --cy: calc(-90vh + 61vh * var(--p));
-  --rx: calc((100vw * var(--p) - var(--cx)) * 1.414214);
-  --ry: calc((100vh * var(--p) - var(--cy)) * 1.414214);
-  --curve: ellipse var(--rx) var(--ry) at var(--cx) var(--cy);
-
-  /* Soften the edge at full lift and clear both corners completely. */
-  --feather: calc(1vmax + 4.4vmax * var(--lift));
-  --edge: calc(100% + (var(--p) - .5) * 3.6vmax);
+  animation: theme-ink-spread 800ms linear both;
 }
 
-@keyframes theme-page-turn {
-  from { --turn-progress: 0; }
-  to { --turn-progress: 1; }
+@keyframes theme-ink-spread {
+  from { --ink-progress: 0; }
+  to { --ink-progress: 48; }
 }
 
-:root[data-theme-turn]::view-transition-group(root),
-:root[data-theme-turn]::view-transition-new(root),
-:root[data-theme-turn]::view-transition-old(root) {
+:root[data-theme-transition]::view-transition-group(root),
+:root[data-theme-transition]::view-transition-new(root),
+:root[data-theme-transition]::view-transition-old(root) {
   animation: none;
   mix-blend-mode: normal;
 }
 
-:root[data-theme-turn]::view-transition-old(root) {
+:root[data-theme-transition]::view-transition-old(root) {
   z-index: 1;
-  mask-image: radial-gradient(var(--curve),
-    transparent calc(var(--edge) - var(--feather) * 1.6),
-    rgb(0 0 0 / 11%) calc(var(--edge) - var(--feather) * .55),
-    rgb(0 0 0 / 28%) calc(var(--edge) - var(--feather) * .16),
-    rgb(0 0 0 / 74%) calc(var(--edge) + var(--feather) * .12),
-    rgb(0 0 0 / 91%) calc(var(--edge) + var(--feather) * .44),
-    #000 calc(var(--edge) + var(--feather)));
+  mask-image: url('../assets/ink-spread.png');
+  mask-repeat: no-repeat;
+  /* Snap before splitting into rows and columns. Fractional offsets show
+     two frames at once. A half-percent inset avoids sampling adjacent tiles. */
+  --frame: round(nearest, var(--ink-progress), 1);
+  mask-size: 707vw 707vh;
+  mask-position: calc(-.5vw - 101vw * mod(var(--frame), 7))
+                 calc(-.5vh - 101vh * round(down, var(--frame) / 7, 1));
 }
-
-/* Shade the two sides of the arc without covering text with a solid rim. */
-:root[data-theme-turn]::after {
-  content: "";
-  position: fixed;
-  inset: 0 auto auto 0;
-  width: 1px;
-  height: 1px;
-  pointer-events: none;
-  view-transition-name: paper-fold;
-}
-
-::view-transition-group(paper-fold) {
-  z-index: 2;
-  width: 100vw;
-  height: 100vh;
-  animation: none;
-}
-::view-transition-image-pair(paper-fold) {
-  opacity: var(--lift);
-  background: radial-gradient(var(--curve),
-    transparent calc(var(--edge) - var(--feather) * 2),
-    rgb(26 14 55 / 13%) calc(var(--edge) - var(--feather) * .52),
-    rgb(134 112 172 / 13%) calc(var(--edge) - var(--feather) * .12),
-    rgb(226 218 255 / 24%) calc(var(--edge) + var(--feather) * .12),
-    rgb(194 172 255 / 9%) calc(var(--edge) + var(--feather) * .5),
-    transparent calc(var(--edge) + var(--feather) * 1.3));
-}
-::view-transition-new(paper-fold) { animation: none; }
 
 @media (prefers-reduced-motion: reduce) {
   *,
