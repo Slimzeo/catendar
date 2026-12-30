@@ -77,7 +77,7 @@ export const useConversationSyncStore = defineStore('conversationSync', () => {
   })
   const pendingActivities = computed(() => activities.value.filter(item => item.state === 'pending'))
   const pendingCount = computed(() => Math.max(status.value.pending, pendingActivities.value.length))
-  const recentActivities = computed(() => activities.value.filter(item => item.state !== 'pending').slice(0, 8))
+  const recentActivities = computed(() => activities.value.filter(item => item.state !== 'pending'))
 
   function applyStatus(next: ConversationStatus) {
     const previous = status.value
@@ -115,7 +115,7 @@ export const useConversationSyncStore = defineStore('conversationSync', () => {
   }
 
   async function loadActivities() {
-    if (busy.value) return
+    if (busy.value || activityLoading.value) return
     await readActivities()
   }
 

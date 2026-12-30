@@ -60,6 +60,16 @@ func (a *AISyncApp) ResolveConversationChange(id int64, accept bool) (*calendar.
 	return &preview, nil
 }
 
+func (a *AISyncApp) GetAIPreferences() (ai_sync.AgentConfiguration, error) {
+	return a.aiSync.GetAgentPreferences(context.Background())
+}
+
+func (a *AISyncApp) GetEmailAccount() (email.Account, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	return a.email.GetAccount(ctx)
+}
+
 func (a *AISyncApp) GetAISyncSetup() (*AISyncSetup, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -126,4 +136,19 @@ func (a *AISyncApp) ensureSettingsWritable() error {
 		return errors.New("cancel the current AI Sync before changing its settings")
 	}
 	return nil
+}
+
+func (a *AISyncApp) StartOrganize(day, instruction string) (ai_sync.OrganizeStatus, error) {
+	if a.ctx == nil {
+		return ai_sync.OrganizeStatus{}, errors.New("catendar is not ready")
+	}
+	return a.aiSync.StartOrganize(a.ctx, day, instruction)
+}
+
+func (a *AISyncApp) GetOrganizeStatus() ai_sync.OrganizeStatus {
+	return a.aiSync.GetOrganizeStatus()
+}
+
+func (a *AISyncApp) CancelOrganize() bool {
+	return a.aiSync.CancelOrganize()
 }

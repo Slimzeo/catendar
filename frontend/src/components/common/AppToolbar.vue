@@ -1,25 +1,37 @@
 <script setup lang="ts">
 import { useSyncSourcesStore } from '@/stores/syncSources'
 import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
+import { format, parseISO } from 'date-fns'
 import { NButton, NDropdown, NTooltip } from 'naive-ui'
 import type { AISyncState } from '@/types'
 import type { CalendarView } from '@/stores/calendar'
 import { useCalendarStore } from '@/stores/calendar'
 import { useThemeStore } from '@/stores/theme'
+import { useDesktopMenu, type DesktopCommand } from '@/composables/useDesktopMenu'
 import { detectNativeMac, setAlwaysOnTop } from '@/wails'
+import DateRuler from './DateRuler.vue'
+import ViewPicker from './ViewPicker.vue'
 
 const props = withDefaults(defineProps<{
   conversationState?: AISyncState
   conversationPending?: number
+  organizeBusy?: boolean
+  commandsBlocked?: boolean
+  organizeDay?: string
 }>(), {
   conversationState: 'idle',
-  conversationPending: 0
+  conversationPending: 0,
+  organizeBusy: false,
+  organizeDay: ''
 })
 
 const sources = useSyncSourcesStore()
 
 const emit = defineEmits<{
   (event: 'create'): void
+  (event: 'organize', origin: 'button' | 'overflow' | 'menu'): void
+  (event: 'native-menu', ready: boolean): void
+  (event: 'trash'): void
   (event: 'ai-sync'): void
   (event: 'settings'): void
   (event: 'menu-open', open: boolean): void
@@ -47,21 +59,30 @@ onMounted(async () => {
 onBeforeUnmount(() => compactQuery.removeEventListener('change', updateWidth))
 watch(menuOpen, open => emit('menu-open', open), { flush: 'sync' })
 
-const periodLabel = computed(() => (
-  calendarStore.viewMode === 'board' ? calendarStore.dayLabel : calendarStore.monthLabel
-))
 const navigationLabel = computed(() => (
-  calendarStore.viewMode === 'board' ? 'Day navigation' : 'Month navigation'
+  calendarStore.viewMode === 'month' ? 'Month navigation' : 'Day navigation'
 ))
 const previousLabel = computed(() => (
-  calendarStore.viewMode === 'board' ? 'Previous day' : 'Previous month'
+  calendarStore.viewMode === 'month' ? 'Previous month' : 'Previous day'
 ))
 const nextLabel = computed(() => (
-  calendarStore.viewMode === 'board' ? 'Next day' : 'Next month'
+  calendarStore.viewMode === 'month' ? 'Next month' : 'Next day'
 ))
 const isAtToday = computed(() => (
-  calendarStore.viewMode === 'board' ? calendarStore.isToday : calendarStore.isCurrentMonth
+  calendarStore.viewMode === 'month' ? calendarStore.isCurrentMonth : calendarStore.isToday
 ))
+const organizeDisabled = computed(() => calendarStore.viewMode === 'month' && !props.organizeBusy)
+const organizeDayLabel = computed(() => {
+  if (!props.organizeDay) return ''
+  const date = parseISO(props.organizeDay)
+  return Number.isNaN(date.getTime()) ? props.organizeDay : format(date, 'MMM d')
+})
+const organizeStateLabel = computed(() => {
+  if (!props.organizeBusy) return 'Organize with AI'
+  return organizeDayLabel.value
+    ? `AI organizing… for ${organizeDayLabel.value}`
+    : 'AI organizing…'
+})
 const pendingReviews = computed(() => sources.active.codex ? props.conversationPending : 0)
 const aiSyncBusy = computed(() => sources.active.codex && props.conversationState === 'running')
 const aiSyncLabel = computed(() => {
@@ -82,8 +103,49 @@ const overflowOptions = computed(() => [
   { key: 'show-time', label: themeStore.showTime ? 'Hide event times' : 'Show event times', run: () => themeStore.toggleShowTime() },
   { key: 'pin', label: isPinned.value ? 'Stop keeping on top' : 'Keep window on top', run: togglePin },
   { key: 'theme', label: themeStore.isDark ? 'Use light theme' : 'Use dark theme', run: () => themeStore.toggleTheme() },
-  { key: 'settings', label: 'Settings', run: () => emit('settings') }
+  { key: 'settings', label: 'Settings', run: () => emit('settings') },
+  {
+    key: 'organize',
+    label: organizeStateLabel.value,
+    disabled: organizeDisabled.value,
+    run: () => emit('organize', 'overflow')
+  }
 ])
+
+const desktopCommands = computed<Record<string, DesktopCommand>>(() => {
+  const available = !props.commandsBlocked
+  const view = (id: CalendarView, label: string): DesktopCommand => ({
+    label, enabled: available, checked: calendarStore.viewMode === id, run: () => switchView(id)
+  })
+  return {
+    settings: { label: 'Settings…', enabled: available, run: () => emit('settings') },
+    create: {
+      label: calendarStore.viewMode === 'month' ? 'New Event…' : 'New Task…',
+      enabled: available, run: () => emit('create')
+    },
+    organize: {
+      label: props.organizeBusy ? organizeStateLabel.value : 'Organize with AI…',
+      enabled: available && !organizeDisabled.value, run: () => emit('organize', 'menu')
+    },
+    'ai-sync': {
+      label: pendingReviews.value ? `AI Sync… (${pendingReviews.value} to review)` : aiSyncBusy.value ? 'AI Sync… (Syncing)' : 'AI Sync…',
+      enabled: available && (sources.active.codex || sources.active.email), run: () => emit('ai-sync')
+    },
+    trash: { label: 'Show Trash…', enabled: available, run: () => emit('trash') },
+    board: view('board', 'Board'),
+    graph: view('graph', 'Graph'),
+    month: view('month', 'Month'),
+    today: { label: 'Go to Today', enabled: available && !isAtToday.value, run: () => calendarStore.goToToday() },
+    'show-time': { label: 'Show Event Times', checked: themeStore.showTime, run: () => themeStore.toggleShowTime() },
+    theme: { label: 'Dark Appearance', checked: themeStore.isDark, run: () => themeStore.toggleTheme() },
+    pin: { label: 'Keep Window on Top', checked: isPinned.value, run: togglePin }
+  }
+})
+const systemMenu = useDesktopMenu(isNativeMac, desktopCommands)
+watch(systemMenu, ready => {
+  if (ready) menuOpen.value = false
+  emit('native-menu', ready)
+}, { flush: 'sync' })
 
 function switchView(view: CalendarView) {
   calendarStore.setView(view)
@@ -97,39 +159,29 @@ function togglePin() {
 }
 
 function handleOverflowSelect(key: string) {
-  overflowOptions.value.find(option => option.key === key)?.run()
+  const option = overflowOptions.value.find(candidate => candidate.key === key)
+  if (option && !option.disabled) option.run()
 }
 
 </script>
 
 <template>
-  <header class="toolbar" :class="{ 'native-mac': isNativeMac }">
-    <button class="brand" type="button" title="Go to today" aria-label="Go to today" @click="calendarStore.goToToday">
+  <header class="toolbar" :class="{ 'native-mac': isNativeMac, 'system-menu': systemMenu }">
+    <button v-if="!systemMenu" class="brand" type="button" title="Go to today" aria-label="Go to today" @click="calendarStore.goToToday">
       <span class="brand-mark" aria-hidden="true"></span>
       <span class="brand-name"><strong>cat</strong>endar</span>
     </button>
 
     <nav class="calendar-nav" :aria-label="navigationLabel">
-      <div class="view-switch" role="group" aria-label="View">
-        <button
-          type="button"
-          :aria-pressed="calendarStore.viewMode === 'board'"
-          @click="switchView('board')"
-        >
-          Board
-        </button>
-        <button
-          type="button"
-          :aria-pressed="calendarStore.viewMode === 'month'"
-          @click="switchView('month')"
-        >
-          Month
-        </button>
-      </div>
+      <ViewPicker
+        :model-value="calendarStore.viewMode"
+        :disabled="commandsBlocked"
+        @update:model-value="switchView"
+      />
       <n-button quaternary circle size="small" :aria-label="previousLabel" @click="calendarStore.prevPeriod">
         <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m12.5 4.5-5 5.5 5 5.5" /></svg>
       </n-button>
-      <h1 class="calendar-label" aria-live="polite">{{ periodLabel }}</h1>
+      <DateRuler :disabled="commandsBlocked || menuOpen" />
       <n-button quaternary circle size="small" :aria-label="nextLabel" @click="calendarStore.nextPeriod">
         <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m7.5 4.5 5 5.5-5 5.5" /></svg>
       </n-button>
@@ -144,7 +196,28 @@ function handleOverflowSelect(key: string) {
       </n-button>
     </nav>
 
-    <div v-if="!compactMac" class="toolbar-actions">
+    <div v-if="!systemMenu && !compactMac" class="toolbar-actions" :class="{ organizing: organizeBusy }">
+      <n-button
+        secondary
+        size="small"
+        class="organize-button"
+        :class="{ busy: organizeBusy }"
+        :aria-label="organizeStateLabel"
+        :title="organizeDisabled ? 'Open Board or Graph to organize a day' : organizeStateLabel"
+        aria-haspopup="dialog"
+        :disabled="organizeDisabled"
+        @click="emit('organize', 'button')"
+      >
+        <template #icon>
+          <svg viewBox="0 0 20 20" aria-hidden="true">
+            <path d="M4 16 13.5 6.5M11.5 4.5l4 4M5 9l.9 2.1L8 12l-2.1.9L5 15l-.9-2.1L2 12l2.1-.9L5 9Z" />
+          </svg>
+        </template>
+        <span class="organize-label">{{ organizeBusy ? 'AI organizing…' : 'Organize' }}</span>
+        <span v-if="organizeBusy && organizeDayLabel" class="organize-run-day">{{ organizeDayLabel }}</span>
+        <span v-if="organizeBusy" class="organize-dot" aria-hidden="true" />
+      </n-button>
+
       <n-button
         v-if="sources.active.codex || sources.active.email"
         secondary
@@ -269,7 +342,7 @@ function handleOverflowSelect(key: string) {
         Settings
       </n-tooltip>
     </div>
-    <div v-else class="toolbar-actions">
+    <div v-else-if="!systemMenu" class="toolbar-actions">
       <n-dropdown
         v-model:show="menuOpen"
         trigger="click"
@@ -284,16 +357,18 @@ function handleOverflowSelect(key: string) {
           circle
           size="small"
           class="overflow-button"
-          aria-label="More toolbar actions"
+          :class="{ organizing: organizeBusy }"
+          :aria-label="organizeBusy ? `More toolbar actions, ${organizeStateLabel}` : 'More toolbar actions'"
           aria-haspopup="menu"
           :aria-expanded="menuOpen"
-          title="More actions"
+          :title="organizeBusy ? organizeStateLabel : 'More actions'"
         >
           <svg viewBox="0 0 20 20" aria-hidden="true">
             <circle cx="4" cy="10" r="1.2" />
             <circle cx="10" cy="10" r="1.2" />
             <circle cx="16" cy="10" r="1.2" />
           </svg>
+          <span v-if="organizeBusy" class="compact-organize-dot" aria-hidden="true" />
         </n-button>
       </n-dropdown>
     </div>
@@ -372,36 +447,7 @@ function handleOverflowSelect(key: string) {
   gap: 4px;
 }
 
-.view-switch {
-  display: flex;
-  margin-right: 6px;
-  padding: 2px;
-  border-radius: 9px;
-  background: var(--bg-secondary);
-}
-
-.view-switch button {
-  padding: 3px 11px;
-  border: 0;
-  border-radius: 7px;
-  background: transparent;
-  color: var(--text-secondary);
-  font: inherit;
-  font-size: 13px;
-  cursor: pointer;
-}
-
-.view-switch button[aria-pressed='true'] {
-  background: var(--bg-elevated);
-  box-shadow: var(--shadow-sm);
-  color: var(--text-primary);
-  font-weight: 600;
-}
-
-.view-switch button:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 1px;
-}
+.calendar-nav > .view-picker { margin-right: 6px; }
 
 .calendar-label {
   min-width: 156px;
@@ -447,6 +493,34 @@ function handleOverflowSelect(key: string) {
   margin-right: 3px;
 }
 
+.organize-button {
+  margin-right: 2px;
+}
+
+.organize-button :deep(.n-button__content) {
+  gap: 5px;
+}
+
+.organize-button.busy {
+  color: var(--primary-color);
+}
+
+.organize-run-day {
+  color: var(--text-tertiary);
+  font-size: 10px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.organize-dot {
+  width: 6px;
+  height: 6px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 0 3px var(--primary-muted);
+}
+
 .ai-sync-button {
   margin-right: 2px;
 }
@@ -488,7 +562,7 @@ function handleOverflowSelect(key: string) {
   }
 }
 
-@media (max-width: 860px) {
+@media (max-width: 1000px) {
   .toolbar {
     grid-template-columns: auto 1fr auto;
     gap: 8px;
@@ -497,7 +571,9 @@ function handleOverflowSelect(key: string) {
 
   .brand-name,
   .new-event-label,
-  .ai-sync-label {
+  .ai-sync-label,
+  .organize-label,
+  .organize-run-day {
     display: none;
   }
 
@@ -550,24 +626,24 @@ function handleOverflowSelect(key: string) {
     min-width: 28px;
   }
 
-  .view-switch {
-    margin-right: 3px;
-    padding: 1px;
-  }
-
-  .view-switch button {
-    padding: 3px 7px;
-    font-size: 12px;
-  }
+  .calendar-nav > .view-picker { margin-right: 2px; }
 
   .calendar-label {
-    min-width: 82px;
+    min-width: 72px;
     margin: 0 2px;
     font-size: 13px;
   }
 
   .today-button {
     font-size: 12px;
+  }
+}
+
+@media (min-width: 1001px) and (max-width: 1100px) {
+  .toolbar-actions.organizing .ai-sync-label,
+  .toolbar-actions.organizing .organize-run-day,
+  .toolbar-actions.organizing .organize-dot {
+    display: none;
   }
 }
 
@@ -585,6 +661,21 @@ function handleOverflowSelect(key: string) {
 
 .native-mac .brand-name { display: none; }
 .overflow-button circle { fill: currentColor; stroke: none; }
+
+.overflow-button.organizing {
+  position: relative;
+  color: var(--primary-color);
+}
+
+.compact-organize-dot {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--primary-color);
+}
 
 @media (min-width: 721px) and (max-width: 860px) {
   .native-mac .calendar-label { min-width: 112px; }
@@ -610,14 +701,38 @@ function handleOverflowSelect(key: string) {
 @media (max-width: 480px) {
   .toolbar.native-mac {
     grid-template-columns: minmax(0, 1fr) auto;
-    padding-inline: 86px 6px;
+    padding-inline: 80px 6px;
     gap: 2px;
   }
   .native-mac .brand { display: none; }
   .native-mac .calendar-nav { gap: 0; }
-  .native-mac .view-switch { margin-right: 2px; }
-  .native-mac .view-switch button { padding-inline: 5px; }
-  .native-mac .calendar-label { margin-inline: 2px; font-size: 13px; }
-  .native-mac :deep(.n-button) { min-width: 26px; }
+  .native-mac .view-picker { margin-right: 1px; }
+  .native-mac .calendar-label { margin-inline: 0; font-size: 11px; }
+  .native-mac :deep(.n-button) { min-width: 24px; }
+}
+
+/* The native menu frees the trailing edge. Center the date on the window. */
+.toolbar.system-menu {
+  display: flex;
+  padding-inline: 12px;
+}
+.system-menu .calendar-nav {
+  display: grid;
+  width: 100%;
+  grid-template-columns: 1fr auto auto auto 1fr;
+  gap: 4px;
+}
+.system-menu .view-picker { justify-self: start; margin-inline: 80px 0; }
+.system-menu .today-button { display: inline-flex; justify-self: end; }
+
+@media (max-width: 720px) {
+  .toolbar.system-menu { padding-inline: 82px 8px; }
+  .system-menu .calendar-nav { display: flex; justify-content: center; }
+  .system-menu .view-picker { margin-inline: 0 auto; }
+  .system-menu .today-button { margin-left: auto; }
+}
+@media (max-width: 480px) {
+  .system-menu .today-button { display: none; }
+  .system-menu .calendar-nav { gap: 0; }
 }
 </style>

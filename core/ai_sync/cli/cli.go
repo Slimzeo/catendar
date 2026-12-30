@@ -54,6 +54,10 @@ type CalendarBatchRequest struct {
 	Events []calendar.EmailEventInput `json:"events"`
 }
 
+type TasksDayRequest struct {
+	Day string `json:"day"`
+}
+
 func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) < 2 {
 		printUsage(stderr)
@@ -72,6 +76,16 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		command, payload, err = parseCalendarList(args[2:], stderr)
 	case "calendar batch-upsert":
 		command, payload, err = parseCalendarBatch(args[2:], stdin, stderr)
+	case "tasks snapshot":
+		command, payload, err = parseTasksSnapshot(args[2:], stderr)
+	case "tasks apply-plan":
+		command, payload, err = parseTasksApplyPlan(args[2:], stdin, stderr)
+	case "graph export":
+		command, payload, err = parseGraphExport(args[2:], stderr)
+	case "graph preview":
+		command, payload, err = parseGraphPreview(args[2:], stdin, stderr)
+	case "graph apply":
+		command, payload, err = parseGraphApply(args[2:], stderr)
 	default:
 		printUsage(stderr)
 		return 2
@@ -167,6 +181,63 @@ func parseCalendarBatch(args []string, stdin io.Reader, stderr io.Writer) (strin
 		return "", CalendarBatchRequest{}, fmt.Errorf("decode event input: %w", err)
 	}
 	return "calendar.batch-upsert", CalendarBatchRequest{Events: events}, nil
+}
+
+func parseTasksSnapshot(args []string, stderr io.Writer) (string, TasksDayRequest, error) {
+	flags := flag.NewFlagSet("tasks snapshot", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	day := flags.String("day", "", "selected board day in YYYY-MM-DD format")
+	if err := flags.Parse(args); err != nil {
+		return "", TasksDayRequest{}, err
+	}
+	if *day == "" {
+		return "", TasksDayRequest{}, errors.New("--day is required")
+	}
+	return "tasks.snapshot", TasksDayRequest{Day: *day}, nil
+}
+
+func parseTasksApplyPlan(args []string, stdin io.Reader, stderr io.Writer) (string, calendar.OrganizePlan, error) {
+	flags := flag.NewFlagSet("tasks apply-plan", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	day := flags.String("day", "", "selected board day in YYYY-MM-DD format")
+	inputPath := flags.String("input", "", "JSON plan file; use - for stdin")
+	if err := flags.Parse(args); err != nil {
+		return "", calendar.OrganizePlan{}, err
+	}
+	if *day == "" {
+		return "", calendar.OrganizePlan{}, errors.New("--day is required")
+	}
+	if *inputPath == "" {
+		return "", calendar.OrganizePlan{}, errors.New("--input is required")
+	}
+
+	var reader io.Reader = stdin
+	if *inputPath != "-" {
+		path, err := sessionFile(*inputPath)
+		if err != nil {
+			return "", calendar.OrganizePlan{}, err
+		}
+		file, err := os.Open(path)
+		if err != nil {
+			return "", calendar.OrganizePlan{}, fmt.Errorf("open organize plan: %w", err)
+		}
+		defer file.Close()
+		reader = file
+	}
+
+	var plan calendar.OrganizePlan
+	decoder := json.NewDecoder(io.LimitReader(reader, maxRequestSize))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&plan); err != nil {
+		return "", calendar.OrganizePlan{}, fmt.Errorf("decode organize plan: %w", err)
+	}
+	if plan.Day == "" {
+		plan.Day = *day
+	}
+	if plan.Day != *day {
+		return "", calendar.OrganizePlan{}, errors.New("the organize plan day does not match --day")
+	}
+	return "tasks.apply-plan", plan, nil
 }
 
 func call(ctx context.Context, command string, payload any) (Response, error) {
@@ -280,5 +351,10 @@ Commands:
   catendar cli email list [--cursor N] [--limit N]
   catendar cli email read --ids ID,ID
   catendar cli calendar list --from YYYY-MM-DD --to YYYY-MM-DD
-  catendar cli calendar batch-upsert --input events.json`)
+  catendar cli calendar batch-upsert --input events.json
+  catendar cli tasks snapshot --day YYYY-MM-DD
+  catendar cli tasks apply-plan --day YYYY-MM-DD --input -
+  catendar cli graph export --day YYYY-MM-DD [--revision N]
+  catendar cli graph preview --day YYYY-MM-DD --input orbit.json
+  catendar cli graph apply --day YYYY-MM-DD --preview-id ID`)
 }

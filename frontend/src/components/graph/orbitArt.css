@@ -1,0 +1,8 @@
+/* The far half of the ring is occluded by the planet. */
+.planet-ring {
+  position: absolute; inset: 31% -32%; transform: rotate(var(--tilt, -19deg));
+  pointer-events: none; border-radius: 50%;
+  border: 1px solid color-mix(in srgb, var(--task-color) 72%, #ffeedd);
+  clip-path: polygon(0 0, 20% 0, 20% 50%, 80% 50%, 80% 0, 100% 0, 100% 100%, 0 100%);
+  opacity: .85;
+}

@@ -9,6 +9,12 @@ export function CancelAISync():Promise<boolean>;
 
 export function CancelConversationSync():Promise<boolean>;
 
+export function CancelOrganize():Promise<boolean>;
+
+export function GetAIPreferences():Promise<ai_sync.AgentConfiguration>;
+
+export function GetEmailAccount():Promise<email.Account>;
+
 export function GetAISyncSetup():Promise<main.AISyncSetup>;
 
 export function GetAISyncStatus():Promise<ai_sync.Status>;
@@ -16,6 +22,8 @@ export function GetAISyncStatus():Promise<ai_sync.Status>;
 export function GetConversationActivity():Promise<Array<calendar.ChatActivity>>;
 
 export function GetConversationSync():Promise<ai_sync.ConversationStatus>;
+
+export function GetOrganizeStatus():Promise<ai_sync.OrganizeStatus>;
 
 export function GetSourceEmail(arg1:string):Promise<email.Message>;
 
@@ -30,5 +38,7 @@ export function SaveEmailAccount(arg1:email.AccountInput):Promise<email.Account>
 export function StartAISync():Promise<ai_sync.Status>;
 
 export function StartConversationSync():Promise<ai_sync.ConversationStatus>;
+
+export function StartOrganize(arg1:string,arg2:string):Promise<ai_sync.OrganizeStatus>;
 
 export function TestEmailAccount(arg1:email.AccountInput):Promise<void>;

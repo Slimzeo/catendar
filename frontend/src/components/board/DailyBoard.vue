@@ -12,12 +12,14 @@ import { useSyncSourcesStore } from '@/stores/syncSources'
 import { sourceEmailUrl } from '@/utils/description'
 import EventDescription from '@/components/event/EventDescription.vue'
 import ColumnColorPicker from '@/components/board/ColumnColorPicker.vue'
+import { useCardMotion } from './useCardMotion'
 
 const emit = defineEmits<{
   (event: 'edit', calendarEvent: CalendarEvent, focus?: EventEditField): void
   (event: 'request-delete', calendarEvent: CalendarEvent): void
   (event: 'create-details', phase: EventPhase, title: string): void
   (event: 'open-email', sourceURL: string): void
+  (event: 'task-drag', active: boolean): void
   (event: 'quick-state', active: boolean): void
 }>()
 
@@ -35,9 +37,17 @@ const columns = computed(() => eventPhases.map(phase => ({
   events: dayEvents.value.filter(event => event.phase === phase)
 })))
 
+// A ribbon of saved completions. Optimistic moves stay out until persistence
+// succeeds, so a failed drop never leaves a mark in the day's colours.
+const pigments = computed(() => eventsForPhase('done').filter(task => !eventsStore.isMoving(task.id)))
+
 const boardRef = ref<HTMLElement | null>(null)
+const { settle, lift, absorbColor } = useCardMotion(boardRef, selectedDate, columns)
 const activePhase = ref<EventPhase>('todo')
-const selectedId = ref<number | null>(null)
+const selectedId = computed({
+  get: () => eventsStore.selectedTaskId,
+  set: (value: number | null) => { eventsStore.selectedTaskId = value }
+})
 const selectedEvent = computed(() => {
   const id = selectedId.value
   if (id == null) return null
@@ -146,6 +156,11 @@ watch(
   { flush: 'post', immediate: true }
 )
 
+watch(dayEvents, events => {
+  if (draggingId.value !== null && !events.some(task =>
+    task.id === draggingId.value && task.phase === draggedPhase.value)) endDrag()
+})
+
 watch(selectedId, id => {
   if (pickerPointerActive) return
   if (openPhaseId.value !== id) openPhaseId.value = null
@@ -167,6 +182,7 @@ onBeforeUnmount(() => {
   document.removeEventListener('pointerup', resetPickerPointer, true)
   document.removeEventListener('pointercancel', resetPickerPointer, true)
   window.removeEventListener('blur', resetPickerPointer)
+  endDrag()
   emit('quick-state', false)
   phaseMoveToken += 1
 })
@@ -238,6 +254,7 @@ async function submitQuick() {
     if (selectedDate.value === createDate) {
       activePhase.value = created.phase
       selectedId.value = created.id
+      if (created.phase === 'done') void absorbColor(created.id)
     }
     quickTitle.value = ''
     quickError.value = ''
@@ -282,6 +299,7 @@ function blockedDragControl(element: Element | null): Element | null {
 function noteCardPointerDown(event: PointerEvent) {
   const target = event.target instanceof Element ? event.target : null
   dragControlTarget = blockedDragControl(target)
+  lift.hold(event)
 }
 
 function startDrag(event: DragEvent, calendarEvent: CalendarEvent) {
@@ -299,6 +317,7 @@ function startDrag(event: DragEvent, calendarEvent: CalendarEvent) {
     event.preventDefault()
     return
   }
+  settle()
   openPhaseId.value = null
   selectEvent(calendarEvent)
   draggingId.value = calendarEvent.id
@@ -306,18 +325,23 @@ function startDrag(event: DragEvent, calendarEvent: CalendarEvent) {
   dragTarget.value = null
   dropInsertion.value = null
   dragEndedAt = -Infinity
+  emit('task-drag', true)
   if (event.dataTransfer) {
     event.dataTransfer.effectAllowed = 'move'
     event.dataTransfer.setData('text/plain', String(calendarEvent.id))
     event.dataTransfer.setData('application/x-catendar-task', String(calendarEvent.id))
-    if (event.currentTarget instanceof HTMLElement) {
-      event.dataTransfer.setDragImage(event.currentTarget, 16, 16)
-    }
+    event.dataTransfer.setData('application/x-catendar-task-day', selectedDate.value)
+    event.dataTransfer.setData('application/x-catendar-task-phase', calendarEvent.phase)
+    lift.start(event)
   }
 }
 
 function endDrag() {
-  if (draggingId.value != null) dragEndedAt = performance.now()
+  lift.cancel()
+  if (draggingId.value != null) {
+    dragEndedAt = performance.now()
+    emit('task-drag', false)
+  }
   draggingId.value = null
   draggedPhase.value = null
   dragTarget.value = null
@@ -340,19 +364,26 @@ function resolveInsertion(phase: EventPhase, event: DragEvent) {
   const list = column.querySelector<HTMLElement>('.card-list')
   if (!list || !(event.target instanceof Node) || !list.contains(event.target)) return null
 
-  let beforeId = 0
-  let boundary = list.getBoundingClientRect().top
-  for (const card of list.querySelectorAll<HTMLElement>('article[data-task-id]')) {
-    const rect = card.getBoundingClientRect()
-    if (event.clientY < rect.top + rect.height / 2) {
-      beforeId = Number(card.dataset.taskId)
-      boundary = rect.top - 3
-      break
-    }
-    boundary = rect.bottom + 2
+  const cards = list.querySelectorAll<HTMLElement>('article[data-task-id]')
+  if (!cards.length) return null
+  // Card midpoints are ordered. Only measure the path to the pointer's slot,
+  // even when a column contains hundreds of tasks.
+  let low = 0
+  let high = cards.length
+  while (low < high) {
+    const middle = Math.floor((low + high) / 2)
+    const rect = cards[middle].getBoundingClientRect()
+    if (event.clientY < rect.top + rect.height / 2) high = middle
+    else low = middle + 1
   }
+  const nextCard = cards[low]
+  const beforeId = nextCard ? Number(nextCard.dataset.taskId) : 0
   if (!reorderChangesOrder(eventsForPhase(phase), draggingId.value, beforeId)) return null
-  return { phase, beforeId, top: Math.max(0, boundary - list.getBoundingClientRect().top + list.scrollTop) }
+  // The neighbours lean away from the insertion point. Use untransformed
+  // layout offsets so the rule stays centred between them while they move.
+  const last = cards[cards.length - 1]
+  const boundary = nextCard ? nextCard.offsetTop - 5 : last.offsetTop + last.offsetHeight + 3
+  return { phase, beforeId, top: Math.max(0, boundary) }
 }
 
 function autoScrollDuringDrag(event: DragEvent) {
@@ -386,7 +417,11 @@ function onColumnDragOver(phase: EventPhase, event: DragEvent) {
     dragTarget.value = phase
     return
   }
-  dropInsertion.value = resolveInsertion(phase, event)
+  const next = resolveInsertion(phase, event)
+  const current = dropInsertion.value
+  if (current?.beforeId !== next?.beforeId || current?.phase !== next?.phase || current?.top !== next?.top) {
+    dropInsertion.value = next
+  }
   dragTarget.value = null
 }
 
@@ -421,6 +456,7 @@ function onColumnDrop(phase: EventPhase, event: DragEvent) {
   } else {
     void moveEvent(calendarEvent, phase)
   }
+  void lift.land()
   endDrag()
 }
 
@@ -463,11 +499,16 @@ function choosePhase(calendarEvent: CalendarEvent, phase: EventPhase) {
 async function moveEvent(calendarEvent: CalendarEvent, phase: EventPhase) {
   const day = selectedDate.value
   try {
-    await eventsStore.setEventPhase(calendarEvent.id, phase, day)
+    const saved = await eventsStore.setEventPhase(calendarEvent.id, phase, day)
+    if (selectedDate.value === day && saved?.phase === 'done') void absorbColor(saved.id)
   } catch (error) {
     const detail = error instanceof Error ? error.message : 'Could not move the task'
     message.error(detail)
   }
+}
+
+function blockerCount(calendarEvent: CalendarEvent): number {
+  return eventsStore.blockersFor(calendarEvent.id).length
 }
 
 function openEvent(calendarEvent: CalendarEvent) {
@@ -527,9 +568,7 @@ function hasMeta(event: CalendarEvent): boolean {
   return Boolean((themeStore.showTime && eventTime(event)) || event.deadline || mailUrl(event))
 }
 
-// Tint the whole card surface by position: 54% of the column hue on the first card,
-// fading linearly to 4% on the last. A lone card keeps the strongest tint, and done
-// cards use a slightly quieter scale while still graduating.
+// Priority remains legible across a column even with a desaturated surface.
 function cardStyle(
   calendarEvent: CalendarEvent,
   phase: EventPhase,
@@ -538,7 +577,7 @@ function cardStyle(
 ): Record<string, string> {
   const position = 1 - index / Math.max(1, count - 1)
   const scale = phase === 'done' ? 0.8 : 1
-  const tint = (4 + 50 * position) * scale
+  const tint = (2 + Math.min(39, 11 + count * 4.7) * position) * scale
   return {
     '--event-color': calendarEvent.color,
     '--card-tint': `${tint.toFixed(2)}%`
@@ -720,6 +759,7 @@ async function moveSelectedPhase(direction: -1 | 1) {
   try {
     const updated = await move
     if (token !== phaseMoveToken || selectedDate.value !== moveDate) return
+    if (updated?.phase === 'done') void absorbColor(moveId)
     if (selectedId.value === moveId) {
       if (updated) activePhase.value = updated.phase
       else {
@@ -864,6 +904,9 @@ defineExpose({
           {{ column.phase }}
           <span class="column-count">{{ column.events.length }}</span>
         </h2>
+        <div v-if="column.phase === 'done' && pigments.length" class="ribbon" aria-hidden="true">
+          <span v-for="task in pigments" :key="task.id" :data-pigment="task.id" :style="{ backgroundColor: task.color }" />
+        </div>
         <div class="column-actions">
           <column-color-picker
             :phase="column.phase"
@@ -892,6 +935,9 @@ defineExpose({
           :class="{
             done: calendarEvent.phase === 'done',
             dragging: draggingId === calendarEvent.id,
+            'insert-above': dropInsertion?.beforeId === calendarEvent.id,
+            'insert-below': dropInsertion?.phase === column.phase && dropInsertion.beforeId === (column.events[index + 1]?.id ?? 0),
+            next: calendarEvent.id === eventsStore.nextReadyId,
             'no-meta': !hasMeta(calendarEvent)
           }"
           :style="cardStyle(calendarEvent, column.phase, index, column.events.length)"
@@ -913,6 +959,20 @@ defineExpose({
               @click.stop="openEvent(calendarEvent)"
             >{{ calendarEvent.title }}</button>
           </h3>
+          <div
+            v-if="calendarEvent.phase !== 'done' && blockerCount(calendarEvent) > 0"
+            class="card-badge blocked"
+          >
+            <svg viewBox="0 0 20 20" aria-hidden="true">
+              <rect x="4.5" y="8.5" width="11" height="8" rx="2" />
+              <path d="M6.5 8.5V6a3.5 3.5 0 0 1 7 0v2.5" />
+            </svg>
+            Blocked by {{ blockerCount(calendarEvent) }}
+          </div>
+          <div
+            v-else-if="calendarEvent.id === eventsStore.nextReadyId"
+            class="card-badge ready"
+          >Ready · next</div>
           <p v-if="calendarEvent.phase === 'done' && calendarEvent.result" class="card-result">
             {{ calendarEvent.result }}
           </p>
@@ -1010,7 +1070,7 @@ defineExpose({
         <div
           v-if="dropInsertion && dropInsertion.phase === column.phase"
           class="drop-line"
-          :style="{ top: `${dropInsertion?.top ?? 0}px` }"
+          :style="{ transform: `translateY(${dropInsertion.top}px)` }"
           aria-hidden="true"
         />
 
@@ -1069,6 +1129,7 @@ defineExpose({
           <p v-if="quickError" class="quick-error" role="alert">{{ quickError }}</p>
         </form>
       </div>
+
     </section>
   </main>
 </template>
@@ -1079,36 +1140,33 @@ defineExpose({
   flex: 1;
   min-height: 0;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
-  padding: 12px 14px 14px;
+  gap: clamp(12px, 2vw, 36px);
+  padding: 18px clamp(14px, 2.15vw, 44px) 14px;
   overflow: auto;
-  background: var(--bg-primary);
+  background:
+    linear-gradient(var(--daylight-angle, 145deg), color-mix(in srgb, var(--daylight-tint, transparent) 19%, transparent), transparent 68%),
+    var(--bg-primary);
 }
 
 .column {
-  --card-hue: var(--column-hue);
-  --card-text-secondary: color-mix(in oklab, var(--text-primary) 76%, var(--text-secondary));
+  --card-hue: color-mix(in oklab, var(--column-hue) 55%, #696976);
+  --card-text-secondary: color-mix(in oklab, var(--text-primary) 69%, var(--text-secondary));
   --card-text-tertiary: color-mix(in oklab, var(--text-primary) 70%, var(--text-tertiary));
   display: flex;
   min-height: 0;
   flex-direction: column;
-  border: 1px solid var(--border-soft);
+  border: 1px solid transparent;
   border-radius: 12px;
-  background: var(--bg-secondary);
   transition: border-color 140ms ease, box-shadow 140ms ease;
 }
 
-/* Lift the chosen hue against dark card surfaces while preserving its identity. */
 [data-theme='dark'] .column {
-  --card-hue: color-mix(in oklab, var(--column-hue) 70%, white);
-  --card-text-secondary: color-mix(in oklab, var(--text-primary) 70%, white);
-  --card-text-tertiary: color-mix(in oklab, var(--text-secondary) 20%, white);
+  --card-hue: color-mix(in oklab, var(--column-hue) 40%, #c0bfca);
+  --card-text-secondary: color-mix(in oklab, var(--text-primary) 75%, var(--text-secondary));
+  --card-text-tertiary: color-mix(in oklab, var(--text-secondary) 21%, white);
 }
 
-.column[data-active='true'] {
-  border-color: color-mix(in srgb, var(--primary-color) 36%, var(--border-soft));
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--primary-color) 8%, transparent);
-}
+.column[data-active='true'] .column-count { color: var(--primary-color); }
 
 .column.dropping {
   border-color: var(--primary-color);
@@ -1119,7 +1177,7 @@ defineExpose({
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 9px 8px 6px 12px;
+  padding: 10px 8px 12px 10px;
 }
 
 .column-header h2 {
@@ -1130,17 +1188,40 @@ defineExpose({
   margin: 0;
   color: var(--text-primary);
   font-family: var(--font-display);
-  font-size: 13px;
+  font-size: 14px;
+  text-transform: capitalize;
   font-weight: 650;
   letter-spacing: -0.01em;
   line-height: 1.3;
 }
 
 .column-count {
-  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  color: var(--text-secondary);
   font-family: var(--font-body);
   font-weight: 500;
 }
+
+.ribbon {
+  position: relative;
+  z-index: 1;
+  pointer-events: none;
+  display: flex;
+  min-width: 0;
+  max-width: 34%;
+  height: 3px;
+  margin-inline: 4px;
+  flex-shrink: 2;
+}
+
+.ribbon span {
+  flex: 1 1 14px;
+  width: 14px;
+}
+
+.ribbon span:first-child { border-radius: 6px 0 0 6px; }
+.ribbon span:last-child { border-top-right-radius: 6px; border-bottom-right-radius: 6px; }
 
 .column-actions {
   display: flex;
@@ -1190,7 +1271,7 @@ defineExpose({
   min-height: 0;
   flex: 1;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
   padding: 2px 8px 8px;
   overflow-y: auto;
 }
@@ -1200,14 +1281,16 @@ defineExpose({
   --text-secondary: var(--card-text-secondary);
   --text-tertiary: var(--card-text-tertiary);
   position: relative;
-  padding: 8px 10px 8px 14px;
+  padding: 12px 12px 12px 30px;
   border: 1px solid var(--border-soft);
   border-radius: 9px;
   background-color: color-mix(in oklab, var(--card-hue) var(--card-tint), var(--bg-elevated));
-  box-shadow: var(--shadow-sm);
+  --card-shadow: var(--daylight-x, 1px) 3px 8px -4px rgb(25 19 44 / 9%);
+  box-shadow: var(--card-shadow);
   cursor: pointer;
   outline: 0;
-  transition: border-color 140ms ease, background-color 160ms ease, opacity 140ms ease, transform 140ms ease;
+  transition: border-color 140ms ease, background-color 160ms ease, box-shadow 140ms ease,
+    opacity 140ms ease, translate 140ms var(--ease-out);
 }
 
 /* WebKit otherwise may refuse to start a drag from the title button. */
@@ -1222,6 +1305,8 @@ defineExpose({
 
 .drop-line {
   position: absolute;
+  top: 0;
+  transition: transform var(--motion-fast) var(--ease-out);
   right: 8px;
   left: 8px;
   z-index: 4;
@@ -1242,28 +1327,76 @@ defineExpose({
   content: '';
 }
 
+/* The centre of this marker is the shared point for both workspace views. */
 .card::before {
   position: absolute;
-  top: 9px;
-  bottom: 9px;
-  left: 5px;
-  width: 3px;
-  border-radius: 2px;
+  left: 12px;
+  top: 17px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
   background: var(--event-color);
   content: '';
 }
+
+.card[data-flying]::before { visibility: hidden; }
 
 .card:hover {
   border-color: var(--border-strong);
 }
 
+.card.next {
+  box-shadow: var(--card-shadow),
+    0 0 0 1px color-mix(in srgb, var(--primary-color) 24%, transparent);
+}
+
+.card-badge {
+  display: inline-flex;
+  margin-top: 3px;
+  align-items: center;
+  gap: 4px;
+  color: var(--text-tertiary);
+  font-size: 10.5px;
+  line-height: 1.4;
+}
+
+.card-badge svg {
+  width: 11px;
+  height: 11px;
+  flex: 0 0 auto;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.6;
+}
+
+.card-badge.ready {
+  padding: 0 6px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--bg-elevated) 38%, transparent);
+  color: color-mix(in oklab, var(--primary-color) 40%, var(--text-primary));
+  font-weight: 600;
+}
+
 .card[data-selected='true'] {
   border-color: color-mix(in srgb, var(--primary-color) 52%, var(--border-soft));
-  box-shadow: var(--shadow-sm);
+  box-shadow: var(--card-shadow);
 }
 
 .card[data-selected='true']:hover {
   border-color: var(--primary-color);
+}
+
+.card[data-selected='true'].next {
+  box-shadow: var(--card-shadow), 0 0 0 1px color-mix(in srgb, var(--primary-color) 52%, var(--border-soft));
+}
+
+@media (hover: hover) {
+  .card[draggable='true']:hover {
+    cursor: grab;
+    box-shadow: var(--card-shadow), var(--daylight-x, 2px) 7px 13px -7px rgb(30 17 52 / 24%);
+  }
 }
 
 .edit-title {
@@ -1288,7 +1421,24 @@ defineExpose({
 }
 
 .card.dragging {
-  opacity: 0.45;
+  opacity: .3;
+}
+
+.column .card.lifted {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 4;
+  pointer-events: none;
+  opacity: .94;
+  transition: none;
+  box-shadow: 0 3px 6px rgb(31 21 52 / 12%),
+    var(--daylight-x, 2px) 16px 30px -7px rgb(27 16 50 / 32%);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .card.insert-above { translate: 0 3px; }
+  .card.insert-below { translate: 0 -3px; }
 }
 
 .card h3 {
@@ -1296,7 +1446,7 @@ defineExpose({
   margin: 0;
   overflow-wrap: anywhere;
   color: var(--text-primary);
-  font-size: 13.5px;
+  font-size: 14px;
   font-weight: 600;
   line-height: 1.35;
 }
@@ -1312,7 +1462,7 @@ defineExpose({
 }
 
 .card-description {
-  margin-top: 2px;
+  margin-top: 4px;
   font-size: 12.5px;
   -webkit-line-clamp: 2;
 }
@@ -1326,9 +1476,14 @@ defineExpose({
   overflow-wrap: anywhere;
 }
 
+.card-badge + .result-action {
+  margin-inline-start: 12px;
+  vertical-align: top;
+}
+
 .result-action {
   display: inline-flex;
-  margin-top: 3px;
+  margin-top: 4px;
   padding: 0;
   border: 0;
   background: transparent;
@@ -1456,6 +1611,11 @@ defineExpose({
   white-space: nowrap;
 }
 
+@media (hover: hover) {
+  .phase-name { transition: opacity 120ms ease; }
+  .card:not(:hover, :focus-within) .phase-trigger[aria-expanded='false'] .phase-name { opacity: 0; }
+}
+
 .phase-chevron {
   width: 11px;
   height: 11px;
@@ -1535,7 +1695,7 @@ defineExpose({
 
 .no-meta .card-footer {
   position: absolute;
-  top: 5px;
+  top: 7px;
   right: 3px;
   margin-left: 0;
 }
@@ -1580,7 +1740,7 @@ defineExpose({
   background: transparent;
   color: var(--text-primary);
   font: inherit;
-  font-size: 13.5px;
+  font-size: 14px;
 }
 
 .quick-input::placeholder {
@@ -1681,6 +1841,15 @@ defineExpose({
   overflow: hidden;
   clip: rect(0 0 0 0);
   white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .phase-picker, .quick-add {
+    animation: board-control-in var(--motion-fast) var(--ease-out);
+  }
+  @keyframes board-control-in {
+    from { transform: translateY(-3px); opacity: .88; }
+  }
 }
 
 @media (max-width: 860px) {

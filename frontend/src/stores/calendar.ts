@@ -18,12 +18,23 @@ import {
 } from 'date-fns'
 import type { DayCell } from '@/types'
 
-export type CalendarView = 'board' | 'month'
+export const calendarViews = { board: 'Board', graph: 'Graph', month: 'Month' } as const
+export type CalendarView = keyof typeof calendarViews
+const homeViewKey = 'catendar-home-view'
+
+function readHomeView(): CalendarView {
+  try {
+    const saved = localStorage.getItem(homeViewKey)
+    if (saved === 'board' || saved === 'month') return saved
+  } catch { /* Storage can be unavailable to the webview. */ }
+  return 'graph'
+}
 
 export const useCalendarStore = defineStore('calendar', () => {
   const currentDate = ref(new Date())
   const today = ref(currentDate.value)
-  const viewMode = ref<CalendarView>('board')
+  const homeView = ref(readHomeView())
+  const viewMode = ref(homeView.value)
 
   const currentMonth = computed(() => format(currentDate.value, 'yyyy-MM'))
   const monthLabel = computed(() => format(currentDate.value, 'MMMM yyyy'))
@@ -98,17 +109,22 @@ export const useCalendarStore = defineStore('calendar', () => {
   }
 
   function nextPeriod() {
-    if (viewMode.value === 'board') nextDay()
-    else nextMonth()
+    if (viewMode.value === 'month') nextMonth()
+    else nextDay()
   }
 
   function prevPeriod() {
-    if (viewMode.value === 'board') prevDay()
-    else prevMonth()
+    if (viewMode.value === 'month') prevMonth()
+    else prevDay()
   }
 
   function setView(view: CalendarView) {
     viewMode.value = view
+  }
+
+  function setHomeView(view: CalendarView) {
+    localStorage.setItem(homeViewKey, view)
+    homeView.value = view
   }
 
   function goToDate(value: string) {
@@ -124,6 +140,7 @@ export const useCalendarStore = defineStore('calendar', () => {
     currentDate,
     today,
     viewMode,
+    homeView,
     currentMonth,
     monthLabel,
     dayLabel,
@@ -140,6 +157,7 @@ export const useCalendarStore = defineStore('calendar', () => {
     nextPeriod,
     prevPeriod,
     setView,
+    setHomeView,
     goToDate,
     goToToday
   }

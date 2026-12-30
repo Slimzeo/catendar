@@ -39,7 +39,7 @@ export interface DayCell {
   isWeekend: boolean
 }
 
-export type AIProvider = 'codex' | 'claude'
+export type AIProvider = 'codex' | 'claude' | 'dsh'
 
 export interface EmailAccount {
   id: string
@@ -79,6 +79,7 @@ export interface AISettings {
   provider: AIProvider
   codexPath: string
   claudePath: string
+  dshPath: string
 }
 
 export interface AgentAvailability {
@@ -159,4 +160,77 @@ export interface ChatActivity {
   reason: string
   beforePhase: string
   change: ChatChange
+}
+
+
+export interface TaskReference {
+  id: number
+  title: string
+  phase: EventPhase
+  trashed: boolean
+  onBoard: boolean
+}
+
+export interface TaskDependency {
+  prerequisite: TaskReference
+  dependent: TaskReference
+}
+
+export interface TaskPosition {
+  eventId: number
+  x: number
+  y: number
+}
+
+export interface TaskGraph {
+  day: string
+  dependencies: TaskDependency[]
+  positions: TaskPosition[]
+  orbitView?: OrbitViewState
+}
+
+export type OrbitSector = 'right' | 'left' | 'top' | 'bottom'
+export type OrbitSpacing = 'compact' | 'balanced' | 'roomy'
+
+export interface OrbitView {
+  version: 1
+  palette?: {
+    mode: 'daily' | 'fixed' | 'custom'
+    name?: string
+    background?: string
+    accent?: string
+  }
+  layout?: {
+    spacing?: OrbitSpacing
+    groups?: { taskIds: number[]; sector: OrbitSector }[]
+    placements?: { taskId: number; angleDeg: number; inclinationDeg?: number }[]
+  }
+  motion?: { autoOrbit?: boolean; revolutionSec?: number; arcDeg?: number; periodSec?: number }
+}
+
+export interface OrbitViewState {
+  revision: number
+  view: OrbitView
+}
+
+export interface TrashItem {
+  fromIdea?: boolean
+  id: number
+  title: string
+  phase: EventPhase
+  color: string
+  start: string
+  discardedAt: string
+  discardedDay: string
+  originalDay: string
+}
+
+export interface OrganizeStatus {
+  runId?: string
+  state: AISyncState
+  message?: string
+  day?: string
+  applied: number
+  startedAt?: string
+  finishedAt?: string
 }

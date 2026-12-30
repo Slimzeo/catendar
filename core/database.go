@@ -51,6 +51,10 @@ func openDatabaseAt(path string, now time.Time) (*sql.DB, error) {
 		db.Close()
 		return nil, err
 	}
+	if err := migrateAISettings(db); err != nil {
+		db.Close()
+		return nil, err
+	}
 	if err := calendar.SeedBoard(context.Background(), db, now); err != nil {
 		db.Close()
 		return nil, err
@@ -97,12 +101,29 @@ func createTables(db *sql.DB) error {
 			id INTEGER PRIMARY KEY CHECK (id = 1),
 			provider TEXT NOT NULL DEFAULT 'codex',
 			codex_path TEXT NOT NULL DEFAULT '',
-			claude_path TEXT NOT NULL DEFAULT ''
+			claude_path TEXT NOT NULL DEFAULT '',
+			dsh_path TEXT NOT NULL DEFAULT ''
 		);
 		INSERT OR IGNORE INTO ai_settings (id) VALUES (1);
 	`
 	if _, err := db.Exec(schema); err != nil {
 		return fmt.Errorf("create database schema: %w", err)
+	}
+	return nil
+}
+
+func migrateAISettings(db *sql.DB) error {
+	var count int
+	if err := db.QueryRow(
+		"SELECT COUNT(*) FROM pragma_table_info('ai_settings') WHERE name = 'dsh_path'",
+	).Scan(&count); err != nil {
+		return fmt.Errorf("inspect ai_settings.dsh_path: %w", err)
+	}
+	if count > 0 {
+		return nil
+	}
+	if _, err := db.Exec("ALTER TABLE ai_settings ADD COLUMN dsh_path TEXT NOT NULL DEFAULT ''"); err != nil {
+		return fmt.Errorf("add ai_settings.dsh_path: %w", err)
 	}
 	return nil
 }

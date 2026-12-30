@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import { format, parseISO } from 'date-fns'
-import { NButton, NCard, NDatePicker, NInput, NModal, NSelect, NSwitch } from 'naive-ui'
+import { NButton, NCard, NDatePicker, NInput, NModal, NSelect, NSwitch, useMessage } from 'naive-ui'
 import type { EventEditField, CalendarEvent, EventInput, EventPhase } from '@/types'
 import { eventPhases } from '@/constants/eventPhases'
 import ColorPalettePicker from './ColorPalettePicker.vue'
 import EventDescription from './EventDescription.vue'
+import { useEventsStore } from '@/stores/events'
 
 const props = withDefaults(defineProps<{
   show: boolean
@@ -32,7 +33,11 @@ const emit = defineEmits<{
   (event: 'open-email', sourceURL: string): void
   (event: 'save', input: EventInput): void
   (event: 'request-delete', item: CalendarEvent): void
+  (event: 'move-to-trash', item: CalendarEvent): void
 }>()
+
+const eventsStore = useEventsStore()
+const message = useMessage()
 
 const titleInputRef = ref<{ focus: () => void } | null>(null)
 const descriptionInputRef = ref<{ focus: () => void } | null>(null)
@@ -54,6 +59,8 @@ const phase = ref<EventPhase>('todo')
 const deadline = ref('')
 const formError = ref('')
 const titleError = ref('')
+const dependencyError = ref('')
+const newPrerequisiteId = ref<number | null>(null)
 const showCalendarDetails = ref(false)
 let initializing = false
 
@@ -61,6 +68,15 @@ const phaseOptions = eventPhases.map(value => ({ label: value, value }))
 
 const isEditing = computed(() => Boolean(props.event?.id))
 const isTask = computed(() => props.variant === 'board')
+const prerequisites = computed(() => props.event ? eventsStore.prerequisitesFor(props.event.id) : [])
+const dependents = computed(() => props.event ? eventsStore.dependentsFor(props.event.id) : [])
+const prerequisiteOptions = computed(() => {
+  if (!props.event) return []
+  const existing = new Set(prerequisites.value.map(reference => reference.id))
+  return eventsStore.events
+    .filter(candidate => candidate.id !== props.event?.id && !existing.has(candidate.id))
+    .map(candidate => ({ label: candidate.title, value: candidate.id }))
+})
 const canPreviewDescription = computed(() => isEditing.value && isRichDescription(description.value))
 const modalTitle = computed(() => {
   if (isTask.value) return isEditing.value ? 'Edit task' : 'New task'
@@ -141,6 +157,8 @@ function revealFormError() {
 function initializeForm() {
   formError.value = ''
   titleError.value = ''
+  dependencyError.value = ''
+  newPrerequisiteId.value = null
   showCalendarDetails.value = false
   descriptionEditing.value = props.initialFocus === 'description' || !isEditing.value ||
     !isRichDescription(props.event?.description || '')
@@ -181,6 +199,35 @@ function initializeForm() {
   } finally {
     initializing = false
   }
+}
+
+async function addPrerequisite() {
+  if (!props.event || newPrerequisiteId.value == null || props.saving) return
+  try {
+    await eventsStore.addTaskDependency(newPrerequisiteId.value, props.event.id)
+    dependencyError.value = ''
+    newPrerequisiteId.value = null
+    message.success('Prerequisite added')
+  } catch (error) {
+    dependencyError.value = error instanceof Error ? error.message : 'Could not add the prerequisite'
+    message.error(dependencyError.value)
+  }
+}
+
+async function removePrerequisite(id: number) {
+  if (!props.event || props.saving) return
+  try {
+    await eventsStore.removeTaskDependency(id, props.event.id)
+    dependencyError.value = ''
+    message.success('Prerequisite removed')
+  } catch (error) {
+    dependencyError.value = error instanceof Error ? error.message : 'Could not remove the prerequisite'
+    message.error(dependencyError.value)
+  }
+}
+
+function moveToTrash() {
+  if (props.event && !props.saving) emit('move-to-trash', props.event)
 }
 
 function handleSave() {
@@ -423,6 +470,59 @@ function handleEditorKeydown(event: KeyboardEvent) {
             <div class="result-readonly">{{ result }}</div>
           </div>
 
+          <section v-if="isTask && event" class="dependency-section" aria-labelledby="event-dependencies">
+            <h3 id="event-dependencies">Dependencies</h3>
+            <div class="dependency-group">
+              <span class="dependency-label">Prerequisites</span>
+              <p v-if="!prerequisites.length" class="dependency-empty">None</p>
+              <ul v-else class="dependency-list">
+                <li v-for="reference in prerequisites" :key="reference.id">
+                  <span class="dependency-title" :class="{ trashed: reference.trashed }">
+                    {{ reference.trashed ? 'Task in Trash' : reference.title }}
+                  </span>
+                  <span v-if="!reference.trashed && reference.phase === 'done'" class="dependency-state">Done</span>
+                  <button
+                    type="button"
+                    class="dependency-remove"
+                    tabindex="0"
+                    :disabled="saving"
+                    :aria-label="reference.trashed ? 'Remove prerequisite in Trash' : `Remove prerequisite ${reference.title}`"
+                    @click="removePrerequisite(reference.id)"
+                  >Remove</button>
+                </li>
+              </ul>
+              <div class="dependency-add">
+                <n-select
+                  v-model:value="newPrerequisiteId"
+                  size="small"
+                  :options="prerequisiteOptions"
+                  placeholder="Add a prerequisite"
+                  :disabled="saving"
+                  aria-label="Add a prerequisite"
+                />
+                <n-button
+                  size="small"
+                  attr-type="button"
+                  :disabled="saving || newPrerequisiteId == null"
+                  @click="addPrerequisite"
+                >Add</n-button>
+              </div>
+            </div>
+            <div class="dependency-group">
+              <span class="dependency-label">Unblocks</span>
+              <p v-if="!dependents.length" class="dependency-empty">None</p>
+              <ul v-else class="dependency-list">
+                <li v-for="reference in dependents" :key="reference.id">
+                  <span class="dependency-title" :class="{ trashed: reference.trashed }">
+                    {{ reference.trashed ? 'Task in Trash' : reference.title }}
+                  </span>
+                  <span v-if="!reference.trashed && reference.phase === 'done'" class="dependency-state">Done</span>
+                </li>
+              </ul>
+            </div>
+            <p v-if="dependencyError" class="field-error" role="alert">{{ dependencyError }}</p>
+          </section>
+
           <div class="calendar-details">
             <button
               v-if="isTask"
@@ -486,8 +586,13 @@ function handleEditorKeydown(event: KeyboardEvent) {
         </div>
 
         <footer class="form-actions">
-          <n-button v-if="event" type="error" ghost :disabled="saving" @click="emit('request-delete', event)">Delete</n-button>
-          <span v-else />
+          <div class="secondary-actions">
+            <n-button v-if="event" type="error" ghost :disabled="saving" @click="emit('request-delete', event)">Delete</n-button>
+            <n-button v-if="event && isTask" attr-type="button" quaternary :disabled="saving" @click="moveToTrash">
+              Move to Trash
+            </n-button>
+            <span v-if="!event" />
+          </div>
 
           <div class="primary-actions">
             <n-button :disabled="saving" @click="emit('update:show', false)">Cancel</n-button>
@@ -525,6 +630,15 @@ function handleEditorKeydown(event: KeyboardEvent) {
   margin: 0;
   flex-direction: column;
   overflow: hidden;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .event-card.task-panel {
+    animation: task-panel-in var(--motion-normal) var(--ease-out);
+  }
+  @keyframes task-panel-in {
+    from { translate: 14px 0; }
+  }
 }
 
 .event-card :deep(.n-card-header) {
@@ -833,6 +947,120 @@ function handleEditorKeydown(event: KeyboardEvent) {
   line-height: 1.45;
 }
 
+.dependency-section {
+  margin-bottom: 17px;
+  padding-top: 13px;
+  border-top: 1px solid var(--border-soft);
+}
+
+.dependency-section h3 {
+  margin: 0 0 10px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.dependency-group + .dependency-group {
+  margin-top: 11px;
+}
+
+.dependency-label {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--text-tertiary);
+  font-size: 10px;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.dependency-empty {
+  margin: 0;
+  color: var(--text-tertiary);
+  font-size: 11.5px;
+}
+
+.dependency-list {
+  display: flex;
+  margin: 0;
+  padding: 0;
+  flex-direction: column;
+  gap: 3px;
+  list-style: none;
+}
+
+.dependency-list li {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 7px;
+  padding: 3px 5px;
+  border-radius: 5px;
+  background: var(--bg-secondary);
+  font-size: 11.5px;
+}
+
+.dependency-title {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  color: var(--text-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dependency-title.trashed {
+  color: var(--text-tertiary);
+  text-decoration: line-through;
+}
+
+.dependency-state {
+  flex: 0 0 auto;
+  color: var(--text-tertiary);
+  font-size: 9.5px;
+}
+
+.dependency-remove {
+  flex: 0 0 auto;
+  padding: 1px 4px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-tertiary);
+  font: inherit;
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.dependency-remove:hover,
+.dependency-remove:focus-visible {
+  background: var(--bg-hover);
+  color: var(--danger-color);
+}
+
+.dependency-remove:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.dependency-add {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.dependency-add :deep(.n-select) {
+  min-width: 0;
+  flex: 1;
+}
+
+.secondary-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .calendar-details {
   margin-bottom: 14px;
   padding-top: 13px;
@@ -930,7 +1158,16 @@ function handleEditorKeydown(event: KeyboardEvent) {
     box-shadow: none;
   }
 
-  .event-card :deep(.n-card-header) {
+  @media (prefers-reduced-motion: no-preference) {
+  .event-card.task-panel {
+    animation: task-panel-in var(--motion-normal) var(--ease-out);
+  }
+  @keyframes task-panel-in {
+    from { translate: 14px 0; }
+  }
+}
+
+.event-card :deep(.n-card-header) {
     padding: 12px 16px 8px;
   }
 
@@ -961,6 +1198,12 @@ function handleEditorKeydown(event: KeyboardEvent) {
     margin-top: 0;
   }
 
+  .form-actions,
+  .secondary-actions,
+  .primary-actions {
+    flex-wrap: wrap;
+  }
+
   .form-actions { gap: 8px; }
 }
 
@@ -986,7 +1229,16 @@ function handleEditorKeydown(event: KeyboardEvent) {
     max-height: none;
   }
 
-  .event-card :deep(.n-card-header) {
+  @media (prefers-reduced-motion: no-preference) {
+  .event-card.task-panel {
+    animation: task-panel-in var(--motion-normal) var(--ease-out);
+  }
+  @keyframes task-panel-in {
+    from { translate: 14px 0; }
+  }
+}
+
+.event-card :deep(.n-card-header) {
     padding: 8px 14px 5px;
   }
 }

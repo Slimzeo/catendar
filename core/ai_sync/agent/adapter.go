@@ -15,6 +15,7 @@ type Provider string
 const (
 	ProviderCodex  Provider = "codex"
 	ProviderClaude Provider = "claude"
+	ProviderDsh    Provider = "dsh"
 )
 
 type RunRequest struct {
@@ -51,6 +52,8 @@ func ForProvider(provider Provider) (Adapter, error) {
 		return codexAdapter{}, nil
 	case ProviderClaude:
 		return claudeAdapter{}, nil
+	case ProviderDsh:
+		return dshAdapter{}, nil
 	default:
 		return nil, fmt.Errorf("unsupported AI provider %q", provider)
 	}
@@ -123,8 +126,8 @@ func isExecutable(path string) bool {
 
 func ValidateProvider(value string) (Provider, error) {
 	provider := Provider(strings.ToLower(strings.TrimSpace(value)))
-	if provider != ProviderCodex && provider != ProviderClaude {
-		return "", errors.New("AI provider must be codex or claude")
+	if provider != ProviderCodex && provider != ProviderClaude && provider != ProviderDsh {
+		return "", errors.New("AI provider must be codex, claude, or dsh")
 	}
 	return provider, nil
 }

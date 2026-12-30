@@ -10,7 +10,13 @@ import type {
   EmailAccountInput,
   EmailMessage,
   EventInput,
-  EventPhase
+  EventPhase,
+  OrganizeStatus,
+  TaskDependency,
+  TaskGraph,
+  TaskPosition,
+  TaskReference,
+  TrashItem
 } from '@/types'
 import { isEventPhase } from '@/constants/eventPhases'
 
@@ -23,11 +29,25 @@ import {
   UpdateEvent,
   DeleteEvent,
   SetEventPhase,
-  SetBoardEventPhase
+  SetBoardEventPhase,
+  AddTaskDependency,
+  GetTaskGraph,
+  GetIdeas,
+  CreateIdea,
+  MoveTaskToIdeas,
+  MoveIdeaToTrash,
+  RestoreIdeaToBoard,
+  GetTrash,
+  MoveTaskToTrash,
+  RemoveTaskDependency,
+  RestoreTaskFromTrash,
+  SaveGraphPositions
 } from '../../wailsjs/go/main/CalendarApp'
 import {
   CancelAISync,
   GetAISyncSetup,
+  GetAIPreferences,
+  GetEmailAccount,
   GetAISyncStatus,
   GetSourceEmail,
   SaveAISettings,
@@ -39,7 +59,10 @@ import {
   CancelConversationSync,
   SaveConversationSyncSettings,
   GetConversationActivity,
-  ResolveConversationChange
+  ResolveConversationChange,
+  CancelOrganize,
+  GetOrganizeStatus,
+  StartOrganize
 } from '../../wailsjs/go/main/AISyncApp'
 
 type RawEvent = Awaited<ReturnType<typeof CreateEvent>>
@@ -50,6 +73,57 @@ function normalizeEvent(raw: RawEvent): CalendarEvent {
     phase: isEventPhase(raw.phase) ? raw.phase : 'todo',
     deadline: typeof raw.deadline === 'string' && raw.deadline ? raw.deadline : undefined
   }
+}
+
+function normalizeReference(raw: TaskReference): TaskReference {
+  return {
+    id: Number(raw?.id) || 0,
+    title: raw?.title ?? '',
+    phase: isEventPhase(raw?.phase) ? raw.phase : 'todo',
+    trashed: Boolean(raw?.trashed),
+    onBoard: Boolean(raw?.onBoard)
+  }
+}
+
+function emptyTaskGraph(day = ''): TaskGraph {
+  return { day, dependencies: [], positions: [] }
+}
+
+function normalizeTaskGraph(raw: TaskGraph | null | undefined, day: string): TaskGraph {
+  return {
+    day: raw?.day || day,
+    dependencies: (raw?.dependencies ?? []).map(dependency => ({
+      prerequisite: normalizeReference(dependency.prerequisite),
+      dependent: normalizeReference(dependency.dependent)
+    })),
+    orbitView: raw?.orbitView,
+    positions: (raw?.positions ?? [])
+      .map(position => ({ eventId: Number(position.eventId), x: Number(position.x), y: Number(position.y) }))
+      .filter(position => position.eventId > 0 && Number.isFinite(position.x) && Number.isFinite(position.y))
+  }
+}
+
+function normalizeTrashItem(raw: TrashItem): TrashItem {
+  return {
+    ...raw,
+    id: Number(raw.id),
+    phase: isEventPhase(raw.phase) ? raw.phase : 'todo',
+    color: raw.color || '#7663b5',
+    start: raw.start || '',
+    discardedAt: raw.discardedAt || '',
+    discardedDay: raw.discardedDay || '',
+    originalDay: raw.originalDay || ''
+  }
+}
+
+function bridgeMethod(group: 'CalendarApp' | 'AISyncApp', name: string): unknown {
+  if (typeof window === 'undefined' || !('go' in window)) return undefined
+  const app = (window as unknown as { go?: { main?: Record<string, Record<string, unknown>> } }).go?.main?.[group]
+  return app?.[name]
+}
+
+function desktopRequired(action: string): Error {
+  return new Error(`Desktop runtime required to ${action}`)
 }
 
 export const eventApi = {
@@ -90,6 +164,57 @@ export const eventApi = {
 
   deleteEvent: async (id: number): Promise<void> => {
     await DeleteEvent(id)
+  },
+
+  canPersistTaskGraph: (): boolean => Boolean(bridgeMethod('CalendarApp', 'SaveGraphPositions')),
+
+  getTaskGraph: async (day: string): Promise<TaskGraph> => {
+    if (!bridgeMethod('CalendarApp', 'GetTaskGraph')) return emptyTaskGraph(day)
+    return normalizeTaskGraph(await GetTaskGraph(day) as TaskGraph, day)
+  },
+
+  saveTaskPositions: async (day: string, positions: TaskPosition[]): Promise<void> => {
+    if (!bridgeMethod('CalendarApp', 'SaveGraphPositions')) throw desktopRequired('save graph positions')
+    await SaveGraphPositions(day, positions)
+  },
+
+  addTaskDependency: async (prerequisiteId: number, dependentId: number): Promise<TaskDependency> => {
+    if (!bridgeMethod('CalendarApp', 'AddTaskDependency')) throw desktopRequired('link tasks')
+    const raw = await AddTaskDependency(prerequisiteId, dependentId) as TaskDependency
+    return {
+      prerequisite: normalizeReference(raw.prerequisite),
+      dependent: normalizeReference(raw.dependent)
+    }
+  },
+
+  removeTaskDependency: async (prerequisiteId: number, dependentId: number): Promise<void> => {
+    if (!bridgeMethod('CalendarApp', 'RemoveTaskDependency')) throw desktopRequired('unlink tasks')
+    await RemoveTaskDependency(prerequisiteId, dependentId)
+  },
+
+  getTrash: async (): Promise<TrashItem[]> => {
+    if (!bridgeMethod('CalendarApp', 'GetTrash')) return []
+    return (await GetTrash() as TrashItem[]).map(normalizeTrashItem)
+  },
+
+  getIdeas: async (): Promise<CalendarEvent[]> => {
+    if (!bridgeMethod('CalendarApp', 'GetIdeas')) return []
+    return ((await GetIdeas()) ?? []).map(normalizeEvent)
+  },
+
+  createIdea: async (text: string) => normalizeEvent(await CreateIdea(text)),
+  parkIdea: async (id: number, day: string) => normalizeEvent(await MoveTaskToIdeas(id, day)),
+  restoreIdea: async (id: number, day: string) => normalizeEvent(await RestoreIdeaToBoard(id, day)),
+  discardIdea: async (id: number) => normalizeTrashItem(await MoveIdeaToTrash(id) as TrashItem),
+
+  moveTaskToTrash: async (id: number, day: string): Promise<TrashItem> => {
+    if (!bridgeMethod('CalendarApp', 'MoveTaskToTrash')) throw desktopRequired('move tasks to Trash')
+    return normalizeTrashItem(await MoveTaskToTrash(id, day) as TrashItem)
+  },
+
+  restoreTaskFromTrash: async (id: number): Promise<CalendarEvent> => {
+    if (!bridgeMethod('CalendarApp', 'RestoreTaskFromTrash')) throw desktopRequired('restore tasks')
+    return normalizeEvent(await RestoreTaskFromTrash(id) as RawEvent)
   }
 }
 
@@ -161,18 +286,29 @@ const browserSetup: AISyncSetup = {
     hasCredential: false
   },
   agent: {
-    settings: { provider: 'codex', codexPath: '', claudePath: '' },
+    settings: { provider: 'codex', codexPath: '', claudePath: '', dshPath: '' },
     agents: [
       { provider: 'codex', installed: false, path: '', error: 'Desktop runtime required' },
-      { provider: 'claude', installed: false, path: '', error: 'Desktop runtime required' }
+      { provider: 'claude', installed: false, path: '', error: 'Desktop runtime required' },
+      { provider: 'dsh', installed: false, path: '', error: 'Desktop runtime required' }
     ]
   }
 }
 
+async function readLegacySetup(): Promise<AISyncSetup> {
+  if (!('go' in window)) return browserSetup
+  return GetAISyncSetup() as Promise<AISyncSetup>
+}
+
 export const aiSyncApi = {
-  getSetup: async (): Promise<AISyncSetup> => {
-    if (!('go' in window)) return browserSetup
-    return GetAISyncSetup() as Promise<AISyncSetup>
+  getSetup: readLegacySetup,
+  getAgentConfiguration: async (): Promise<AISyncSetup['agent']> => {
+    if (bridgeMethod('AISyncApp', 'GetAIPreferences')) return GetAIPreferences() as Promise<AISyncSetup['agent']>
+    return (await readLegacySetup()).agent
+  },
+  getEmailAccount: async (): Promise<EmailAccount> => {
+    if (bridgeMethod('AISyncApp', 'GetEmailAccount')) return GetEmailAccount() as Promise<EmailAccount>
+    return (await readLegacySetup()).email
   },
 
   saveEmail: async (input: EmailAccountInput): Promise<EmailAccount> => {
@@ -213,5 +349,46 @@ export const aiSyncApi = {
 
   cancel: async (): Promise<boolean> => {
     return CancelAISync()
+  }
+}
+
+
+const emptyOrganizeStatus = (overrides: Partial<OrganizeStatus> = {}): OrganizeStatus => ({
+  state: 'idle',
+  message: '',
+  applied: 0,
+  ...overrides
+})
+
+function normalizeOrganizeStatus(raw: OrganizeStatus | null | undefined): OrganizeStatus {
+  const states: AISyncState[] = ['idle', 'running', 'succeeded', 'failed', 'cancelled']
+  const state = raw?.state && states.includes(raw.state) ? raw.state : 'idle'
+  return emptyOrganizeStatus({
+    runId: raw?.runId,
+    state,
+    message: raw?.message ?? '',
+    day: raw?.day,
+    applied: raw?.applied ?? 0,
+    startedAt: raw?.startedAt,
+    finishedAt: raw?.finishedAt
+  })
+}
+
+export const organizeApi = {
+  supported: () => Boolean(bridgeMethod('AISyncApp', 'StartOrganize')),
+
+  start: async (day: string, instruction: string): Promise<OrganizeStatus> => {
+    if (!bridgeMethod('AISyncApp', 'StartOrganize')) throw desktopRequired('run Organize')
+    return normalizeOrganizeStatus(await StartOrganize(day, instruction) as OrganizeStatus)
+  },
+
+  status: async (): Promise<OrganizeStatus> => {
+    if (!bridgeMethod('AISyncApp', 'GetOrganizeStatus')) return emptyOrganizeStatus()
+    return normalizeOrganizeStatus(await GetOrganizeStatus() as OrganizeStatus)
+  },
+
+  cancel: async (): Promise<boolean> => {
+    if (!bridgeMethod('AISyncApp', 'CancelOrganize')) return false
+    return CancelOrganize()
   }
 }

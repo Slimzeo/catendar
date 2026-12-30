@@ -79,12 +79,10 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', closeWhenOutsi
 }
 
 .color-dot {
-  width: 13px;
-  height: 13px;
-  border: 1px solid color-mix(in srgb, var(--swatch-color) 72%, black);
+  width: 10px;
+  height: 10px;
   border-radius: 50%;
   background: var(--swatch-color);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--swatch-color) 12%, transparent);
 }
 
 .column-color-popover {
@@ -101,6 +99,13 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', closeWhenOutsi
   border-radius: 10px;
   background: var(--bg-elevated);
   box-shadow: var(--shadow-md);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .column-color-popover { animation: palette-in var(--motion-fast) var(--ease-out); }
+  @keyframes palette-in {
+    from { transform: translateY(-3px); opacity: .9; }
+  }
 }
 
 </style>

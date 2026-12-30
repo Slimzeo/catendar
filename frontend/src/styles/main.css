@@ -5,6 +5,9 @@
 
   --font-display: "Avenir Next", "Segoe UI Variable Display", "PingFang SC", "Microsoft YaHei UI", sans-serif;
   --font-body: "Avenir Next", "Segoe UI Variable Text", "PingFang SC", "Microsoft YaHei UI", sans-serif;
+  --motion-fast: 120ms;
+  --motion-normal: 180ms;
+  --ease-out: cubic-bezier(.2, .75, .25, 1);
 
   --bg-primary: #f7f6fa;
   --bg-secondary: #f0eef4;
@@ -148,4 +151,56 @@ a {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
   }
+}
+
+.app-container > .toolbar {
+  background-image: linear-gradient(var(--daylight-angle), color-mix(in srgb, var(--daylight-tint) 17%, transparent), transparent 66%);
+}
+.app-container .calendar-cell {
+  background-image: linear-gradient(var(--daylight-angle),
+    color-mix(in srgb, var(--daylight-tint) 38%, transparent), transparent);
+}
+.workspace-echo, .task-flight {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+}
+.workspace-echo { display: flex; flex-direction: column; }
+.workspace-echo .orbit-inspector { animation: none; }
+/* Do not let WebKit re-anchor a scrolled column to its folding cards. */
+[data-workspace-motion] :is(.card-list, .calendar-scroll, .board) { overflow-anchor: none; }
+[data-workspace-motion] .card { transform-origin: 17px 22px; }
+.task-flight canvas { position: absolute; top: 0; left: 0; border-radius: 50%; }
+
+[data-workspace-motion] .event-list-enter-active,
+[data-workspace-motion] .event-list-enter-from {
+  transition: none !important;
+  transform: none !important;
+  opacity: 1;
+}
+[data-workspace-motion] .calendar-grid { animation: none; }
+.task-flight [data-flight-id] {
+  position: absolute;
+  inset: 0 auto auto 0;
+  width: var(--size);
+  height: var(--size);
+  margin: calc(var(--size) * -.5);
+  border-radius: 50%;
+}
+.task-flight [data-flight-id] canvas { width: 100%; height: 100%; }
+.task-flight [data-flight-id] span {
+  position: absolute;
+  left: 14px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 14px;
+  font-weight: 600;
+  max-width: min(17vw, 190px);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text-primary);
 }

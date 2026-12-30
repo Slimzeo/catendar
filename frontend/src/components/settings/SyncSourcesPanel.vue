@@ -18,11 +18,11 @@ function setSource(view: CalendarView, source: SyncSource, enabled: boolean) {
 
 <template>
   <table class="source-options">
-    <caption>AI Sync sources</caption>
+    <caption>Sync sources</caption>
     <thead>
       <tr>
         <th scope="col">Source</th>
-        <th v-for="view in sourceViews" :key="view" scope="col">{{ titles[view] }}</th>
+        <th v-for="view in sourceViews" :key="view" scope="col">{{ view === 'board' ? 'Board & Graph' : titles[view] }}</th>
       </tr>
     </thead>
     <tbody>
@@ -39,7 +39,7 @@ function setSource(view: CalendarView, source: SyncSource, enabled: boolean) {
       </tr>
     </tbody>
   </table>
-  <p class="source-note">Turning off a source also stops an active sync started from that page.</p>
+  <p class="source-note">Turning off a source stops any sync started from that view.</p>
 </template>
 
 <style scoped>
@@ -51,13 +51,13 @@ function setSource(view: CalendarView, source: SyncSource, enabled: boolean) {
 }
 .source-note { margin: 10px 0 0; color: var(--text-secondary); font-size: 12px; }
 .source-options caption {
-  padding-bottom: 14px;
+  padding-bottom: 8px;
   text-align: left;
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 650;
 }
 .source-options th, .source-options td {
-  padding: 10px 8px;
+  padding: 7px 8px;
   border-bottom: 1px solid var(--border-soft);
   text-align: center;
 }

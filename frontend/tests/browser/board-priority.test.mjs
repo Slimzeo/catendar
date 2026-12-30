@@ -12,6 +12,7 @@ after(async () => {
 })
 
 function seedOrderedBoard() {
+  localStorage.setItem('catendar-home-view', 'board')
   const day = '2026-02-01'
   let rows = JSON.parse(localStorage.getItem('fixture-rows') || 'null') ??
     [1,2,3,4,5,6].map(id => ({id, title: 'Studio task '+id, phase: id<5?'todo':'progressing', start:day, allDay:true, description:'', result:'', color:'#687386', bold:false}))
@@ -20,6 +21,7 @@ function seedOrderedBoard() {
   window.go = {main:{
     CalendarApp:{
       GetEvents: async () => [], GetBoardEvents: async () => rows.map(row => ({...row})),
+      GetTaskGraph: async day => ({day, dependencies: [], positions: []}), GetTrash: async () => [],
       ReorderBoardEvent: async (date,phase,id,before) => {
         window.priorityWrites.push([date,phase,id,before])
         if (window.failNextMove) { window.failNextMove=false; throw new Error('The card has moved') }
@@ -165,5 +167,136 @@ test('the whole surface fades evenly down each column across both themes and the
         assert.ok(contrast >= 4.5, context + ' text contrast ' + contrast)
       }
     }
+  } finally { await browser.close() }
+})
+
+test('keyboard reordering commits immediately and animates only when motion is enabled', async () => {
+  const browser = await webkit.launch()
+  try {
+    for (const reducedMotion of ['no-preference', 'reduce']) {
+      const page = await browser.newPage({ reducedMotion, viewport: { width: 1060, height: 700 } })
+      await page.addInitScript(seedOrderedBoard)
+      await page.goto(server.resolvedUrls.local[0])
+      const moved = page.locator('article[data-task-id="2"]')
+      await moved.locator('.edit-title').focus()
+      // Record at animation creation, even if the browser finishes the movement
+      // before the keyboard command makes its round trip back to the test.
+      await page.evaluate(() => {
+        window.rankMoves = []
+        const animate = Element.prototype.animate
+        Element.prototype.animate = function (...args) {
+          const animation = animate.apply(this, args)
+          if (this.matches('article[data-task-id="2"]') && animation.effect.getKeyframes().some(frame => frame.transform)) {
+            window.rankMoves.push(animation.effect.getTiming().duration)
+          }
+          return animation
+        }
+      })
+      await page.keyboard.press('Alt+ArrowUp')
+      await page.waitForFunction(() => document.querySelector('[data-phase="todo"] article')?.dataset.taskId === '2')
+      if (reducedMotion === 'no-preference') {
+        await page.waitForFunction(() => window.rankMoves.some(duration => duration > 0))
+      } else {
+        assert.deepEqual(await page.evaluate(() => window.rankMoves), [])
+      }
+      assert.equal(await moved.getAttribute('data-selected'), 'true')
+      await page.close()
+    }
+  } finally { await browser.close() }
+})
+
+const orbitTask = (page, id) => page.locator('[data-orbit-task="' + id + '"]')
+
+async function centerOf(locator) {
+  const { x, y, width, height } = await locator.boundingBox()
+  return { x: x + width / 2, y: y + height / 2 }
+}
+
+async function dragPlanet(page, id, destination, cancel = false) {
+  // Wait for the scene to project the new phase before grabbing the same planet again.
+  await orbitTask(page, id).locator('.orbit-planet').hover()
+  await page.mouse.down()
+  await page.mouse.move(destination.x, destination.y, { steps: 10 })
+  if (cancel) await page.keyboard.press('Escape')
+  await page.mouse.up()
+}
+
+async function visitOrbit(page) {
+  await page.getByRole('button', { name: 'Graph', exact: true }).click()
+  await orbitTask(page, 1).waitFor()
+  await page.waitForFunction(() => document.querySelector('[data-orbit-task="1"]')?.style.transform)
+}
+
+async function openOrbitTest(browser, viewport) {
+  const page = await browser.newPage({ viewport, reducedMotion: 'reduce' })
+  page.setDefaultTimeout(5000)
+  await page.clock.setFixedTime(new Date(2026, 1, 1, 12))
+  await page.addInitScript(seedOrderedBoard)
+  await page.goto(server.resolvedUrls.local[0])
+  await visitOrbit(page)
+  return page
+}
+
+async function waitForOrbitOrder(page, expected) {
+  await page.waitForFunction(ids => {
+    const planets = [...document.querySelectorAll('[data-orbit-task][data-phase="todo"]')]
+    return planets.map(node => Number(node.dataset.orbitTask)).join(',') === ids.join(',')
+  }, expected)
+}
+
+test('WebKit planet drags persist kanban phase and priority across views and reloads', async () => {
+  const browser = await webkit.launch()
+  try {
+    const page = await openOrbitTest(browser, { width: 1100, height: 760 })
+    const stage = await page.locator('.orbit-stage').boundingBox()
+    const laneSpace = lane => ({ x: stage.x + (lane + .5) * stage.width / 3, y: stage.y + 32 })
+    const rankDrop = async (id, target) => dragPlanet(page, id, await centerOf(orbitTask(page, target).locator('.orbit-planet')))
+
+    await rankDrop(4, 2)
+    await waitForOrbitOrder(page, [1, 4, 2, 3])
+    await rankDrop(1, 3)
+    await waitForOrbitOrder(page, [4, 2, 3, 1])
+    assert.deepEqual(await page.evaluate(() => window.priorityWrites), [
+      ['2026-02-01', 'todo', 4, 2], ['2026-02-01', 'todo', 1, 0]
+    ])
+
+    await dragPlanet(page, 2, laneSpace(0))
+    await dragPlanet(page, 2, laneSpace(2), true)
+    assert.deepEqual(await page.evaluate(() => window.phaseWrites), [], 'Escape should cancel before release')
+    await dragPlanet(page, 2, { x: stage.x + 40, y: stage.y - 8 })
+    assert.deepEqual(await page.evaluate(() => window.phaseWrites), [])
+    assert.equal(await page.evaluate(() => window.priorityWrites.length), 2)
+    assert.equal(await page.locator('.orbit-detail').count(), 0)
+
+    await dragPlanet(page, 2, laneSpace(1))
+    await page.locator('[data-orbit-task="2"][data-phase="progressing"]').waitFor()
+    await dragPlanet(page, 2, laneSpace(2))
+    await page.locator('[data-orbit-task="2"][data-phase="done"]').waitFor()
+    assert.deepEqual(await page.evaluate(() => window.phaseWrites), [
+      [2, 'progressing', '2026-02-01'], [2, 'done', '2026-02-01']
+    ])
+    await page.getByRole('button', { name: 'Board', exact: true }).click()
+    const doneTask = page.locator('section[data-phase="done"] article[data-task-id="2"]')
+    await doneTask.waitFor()
+    await page.reload()
+    await doneTask.waitFor()
+    const todoOrder = await page.locator('section[data-phase="todo"] article').evaluateAll(cards => cards.map(c => Number(c.dataset.taskId)))
+    assert.deepEqual(todoOrder, [4, 3, 1])
+    await visitOrbit(page)
+    await waitForOrbitOrder(page, [4, 3, 1])
+    await page.locator('[data-orbit-task="2"][data-phase="done"] .orbit-planet').click()
+    await page.locator('.orbit-detail h2', { hasText: 'Studio task 2' }).waitFor()
+  } finally { await browser.close() }
+})
+
+test('WebKit uses vertically stacked graph lanes as drop targets on narrow windows', async () => {
+  const browser = await webkit.launch()
+  try {
+    const page = await openOrbitTest(browser, { width: 420, height: 980 })
+    const stage = await page.locator('.orbit-stage').boundingBox()
+    await dragPlanet(page, 2, { x: stage.x + 24, y: stage.y + stage.height * 5 / 6 })
+    await page.locator('[data-orbit-task="2"][data-phase="done"]').waitFor()
+    assert.deepEqual(await page.evaluate(() => window.phaseWrites), [[2, 'done', '2026-02-01']])
+    assert.equal(await page.locator('.orbit-detail').count(), 0)
   } finally { await browser.close() }
 })

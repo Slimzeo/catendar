@@ -12,6 +12,7 @@ after(async () => {
 })
 
 function seedUnifiedBoard() {
+  localStorage.setItem('catendar-home-view', 'board')
   const now = new Date()
   const day = [now.getFullYear(), String(now.getMonth() + 1).padStart(2, '0'), String(now.getDate()).padStart(2, '0')].join('-')
   // Older records may still carry workspace ids; the unified board ignores them.

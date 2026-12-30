@@ -2,6 +2,7 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import type { CalendarEvent } from '@/types'
 import { useCalendarStore } from '@/stores/calendar'
+import AtlasCalendar from './AtlasCalendar.vue'
 import CalendarCell from './CalendarCell.vue'
 
 const calendarStore = useCalendarStore()
@@ -19,6 +20,8 @@ const emit = defineEmits<{
 
 const scrollRef = ref<HTMLElement | null>(null)
 const zoomLevel = ref(1)
+const atlas = ref(false)
+const annual = ref(false)
 const isPanning = ref(false)
 const panStart = ref({ x: 0, y: 0, left: 0, top: 0 })
 
@@ -35,13 +38,12 @@ const innerStyle = computed<Record<string, string | number>>(() => ({
 }))
 
 const zoomLabel = computed(() => `${Math.round(zoomLevel.value * 100)}%`)
-const monthDirection = ref<'forward' | 'backward'>('forward')
-const monthTransitionName = computed(() => `month-${monthDirection.value}`)
+const monthDirection = ref<'forward' | 'backward'>()
 
 watch(
-  () => calendarStore.currentDate.getTime(),
-  (nextDate, previousDate) => {
-    monthDirection.value = nextDate >= previousDate ? 'forward' : 'backward'
+  () => calendarStore.currentMonth,
+  (month, previousMonth) => {
+    monthDirection.value = month > previousMonth ? 'forward' : 'backward'
   }
 )
 
@@ -69,6 +71,7 @@ function setZoom(value: number) {
 }
 
 function handleWheel(event: WheelEvent) {
+  if (atlas.value) return
   if (!event.ctrlKey && !event.metaKey) return
   event.preventDefault()
   setZoom(zoomLevel.value + (event.deltaY > 0 ? -ZOOM_STEP : ZOOM_STEP))
@@ -108,7 +111,8 @@ function resetZoom() {
 
 <template>
   <section class="calendar" aria-label="Monthly calendar" @wheel="handleWheel" @contextmenu.prevent>
-    <div
+    <AtlasCalendar v-if="atlas" v-model:annual="annual" @show-day="date => emit('showDay', date)" />
+    <div v-else
       ref="scrollRef"
       class="calendar-scroll"
       :class="{ panning: isPanning }"
@@ -130,46 +134,57 @@ function resetZoom() {
             </div>
           </div>
 
-          <transition :name="monthTransitionName">
-            <div :key="calendarStore.currentMonth" class="calendar-grid">
-              <template v-for="week in calendarStore.weeks" :key="week[0].date.getTime()">
-                <calendar-cell
-                  v-for="day in week"
-                  :key="day.date.getTime()"
-                  :day="day"
-                  @show-day="date => emit('showDay', date)"
-                  @create="date => emit('create', date)"
-                  @edit="event => emit('edit', event)"
-                />
-              </template>
-            </div>
-          </transition>
+          <div :key="calendarStore.currentMonth" class="calendar-grid" :data-direction="monthDirection">
+            <template v-for="week in calendarStore.weeks" :key="week[0].date.getTime()">
+              <calendar-cell
+                v-for="day in week"
+                :key="day.date.getTime()"
+                :day="day"
+                @show-day="date => emit('showDay', date)"
+                @create="date => emit('create', date)"
+                @edit="event => emit('edit', event)"
+              />
+            </template>
+          </div>
         </div>
       </div>
     </div>
 
     <div class="zoom-controls" aria-label="Calendar zoom controls">
-      <button
-        type="button"
-        :disabled="zoomLevel <= MIN_ZOOM"
-        aria-label="Zoom out"
-        title="Zoom out"
-        @click="setZoom(zoomLevel - ZOOM_STEP)"
-      >
-        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h10" /></svg>
+      <button type="button" class="atlas-switch" :aria-pressed="atlas" title="Calendar atlas"
+        @click="atlas = !atlas; annual = false">
+        <svg aria-hidden="true" viewBox="0 0 20 20"><circle cx="10" cy="10" r="5.5" />
+          <path d="M4.6 10.2C-.6 15.3.4 17.1 7 14s13-9 11-10-5.2 1-5.2 1" />
+        </svg>
+        Atlas
       </button>
-      <button type="button" class="zoom-value" title="Reset zoom" @click="resetZoom">
-        {{ zoomLabel }}
-      </button>
-      <button
-        type="button"
-        :disabled="zoomLevel >= MAX_ZOOM"
-        aria-label="Zoom in"
-        title="Zoom in"
-        @click="setZoom(zoomLevel + ZOOM_STEP)"
-      >
-        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" /></svg>
-      </button>
+      <template v-if="atlas">
+        <button type="button" :aria-pressed="annual" @click="annual = !annual">{{ calendarStore.currentDate.getFullYear() }}</button>
+        <button type="button" @click="atlas = false; annual = false">Calendar</button>
+      </template>
+      <template v-else>
+        <button
+          type="button"
+          :disabled="zoomLevel <= MIN_ZOOM"
+          aria-label="Zoom out"
+          title="Zoom out"
+          @click="setZoom(zoomLevel - ZOOM_STEP)"
+        >
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h10" /></svg>
+        </button>
+        <button type="button" class="zoom-value" title="Reset zoom" @click="resetZoom">
+          {{ zoomLabel }}
+        </button>
+        <button
+          type="button"
+          :disabled="zoomLevel >= MAX_ZOOM"
+          aria-label="Zoom in"
+          title="Zoom in"
+          @click="setZoom(zoomLevel + ZOOM_STEP)"
+        >
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" /></svg>
+        </button>
+      </template>
     </div>
   </section>
 </template>
@@ -248,29 +263,23 @@ function resetZoom() {
   grid-template-rows: repeat(var(--week-count), minmax(88px, 1fr));
 }
 
-.month-forward-enter-active,
-.month-forward-leave-active,
-.month-backward-enter-active,
-.month-backward-leave-active {
-  transition: opacity 160ms ease, transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
-  will-change: opacity, transform;
-}
+@media (prefers-reduced-motion: no-preference) {
+  .calendar-grid[data-direction] {
+    --month-offset: 10px;
+    animation: turn-month var(--motion-normal) var(--ease-out);
+  }
 
-.month-forward-enter-from,
-.month-backward-leave-to {
-  opacity: 0;
-  transform: translateX(22px);
-}
+  .calendar-grid[data-direction='backward'] { --month-offset: -10px; }
 
-.month-forward-leave-to,
-.month-backward-enter-from {
-  opacity: 0;
-  transform: translateX(-22px);
+  @keyframes turn-month {
+    from { transform: translateX(var(--month-offset)); opacity: .94; }
+  }
 }
 
 .zoom-controls {
   position: absolute;
-  right: 14px;
+  right: 50%;
+  transform: translateX(50%);
   bottom: 14px;
   z-index: 4;
   display: flex;
@@ -299,6 +308,8 @@ function resetZoom() {
   cursor: pointer;
 }
 
+.atlas-switch { gap: 5px; grid-auto-flow: column; }
+.zoom-controls button[aria-pressed="true"] { background: var(--primary-muted); color: var(--primary-color); }
 .zoom-controls button:hover:not(:disabled) {
   background: var(--bg-hover);
   color: var(--text-primary);
@@ -337,12 +348,16 @@ function resetZoom() {
     font-size: 9px;
   }
 
+  /* Keep the last week's destinations above the floating controls. */
+  .calendar-scroll {
+    margin-bottom: 56px;
+  }
+
   .calendar-grid {
-    grid-template-rows: repeat(var(--week-count), minmax(70px, 1fr));
+    grid-template-rows: repeat(var(--week-count), minmax(98px, 1fr));
   }
 
   .zoom-controls {
-    right: 8px;
     bottom: 8px;
   }
 }

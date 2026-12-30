@@ -97,8 +97,12 @@ func (s *Service) GetEventsByDateRange(ctx context.Context, start, end string) (
 		WHERE start >= ? AND start < date(?, '+1 day')
 		AND NOT EXISTS (SELECT 1 FROM board_consolidations m
 			WHERE m.event_id = events.id AND m.from_day <= substr(events.start, 1, 10))
+		AND NOT EXISTS (SELECT 1 FROM task_trash t
+			WHERE t.event_id = events.id AND t.discarded_day <= ?3)
+		AND NOT EXISTS (SELECT 1 FROM task_ideas i WHERE i.event_id = events.id AND i.from_day <= ?3
+			AND (i.return_day IS NULL OR ?3 < i.return_day))
 		ORDER BY start ASC
-	`, start, end)
+	`, start, end, end)
 	if err != nil {
 		return nil, fmt.Errorf("query events: %w", err)
 	}
