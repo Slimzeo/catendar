@@ -81,7 +81,9 @@ function longitudeMap(index: number) {
 function planetRenderer(canvas: HTMLCanvasElement, color: string, index: number, diameter: number, animated: boolean) {
   const size = Math.min(animated ? 128 : 400, Math.max(24, Math.ceil(diameter * 2)))
   canvas.width = canvas.height = size
-  const context = canvas.getContext('2d')
+  // These small animated surfaces are filled from CPU pixels and copied
+  // into the flight layer. Avoid a GPU round trip per planet in WebKit.
+  const context = canvas.getContext('2d', { willReadFrequently: animated })
   if (!context) return null
   const image = context.createImageData(size, size)
   const rgba = image.data

@@ -18,6 +18,10 @@ export function GetBoardEvents(arg1) {
   return window['go']['main']['CalendarApp']['GetBoardEvents'](arg1);
 }
 
+export function GetBoardSnapshot(arg1) {
+  return window['go']['main']['CalendarApp']['GetBoardSnapshot'](arg1);
+}
+
 export function GetTaskGraph(arg1) {
   return window['go']['main']['CalendarApp']['GetTaskGraph'](arg1);
 }

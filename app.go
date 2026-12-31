@@ -22,6 +22,10 @@ func (a *CalendarApp) GetBoardEvents(day string) ([]calendar.Event, error) {
 	return a.calendar.GetBoardEvents(context.Background(), day)
 }
 
+func (a *CalendarApp) GetBoardSnapshot(day string) (calendar.BoardSnapshot, error) {
+	return a.calendar.GetBoardSnapshot(context.Background(), day)
+}
+
 func (a *CalendarApp) SetBoardEventPhase(id int64, phase string, day string) (*calendar.Event, error) {
 	return a.calendar.SetBoardEventPhase(context.Background(), id, phase, day)
 }

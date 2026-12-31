@@ -1,15 +1,25 @@
-/* The two real weights are bundled for offline use. Match heavier UI
-   labels to Medium so the browser never needs to thicken the strokes. */
+/* The large offline WenKai faces decode faster as WOFF in WKWebView.
+   Keep Regular intact so mixed-language titles settle in a single load.
+   Latin controls such as "Add result" only need the small Medium subset. */
 @font-face {
   font-family: "Catendar WenKai";
-  src: url("/fonts/wenkai-regular.woff2") format("woff2");
+  src: url("/fonts/wenkai-regular.woff") format("woff");
   font-weight: 400;
   font-display: swap;
 }
 
 @font-face {
   font-family: "Catendar WenKai";
-  src: url("/fonts/wenkai-medium.woff2") format("woff2");
+  src: url("/fonts/wenkai-medium-latin.woff2") format("woff2");
+  unicode-range: U+0000-052F, U+1E00-22FF, U+2460-24FF;
+  font-weight: 600;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Catendar WenKai";
+  src: url("/fonts/wenkai-medium-cjk.woff") format("woff");
+  unicode-range: U+2300-245F, U+2500-FFFF;
   font-weight: 600;
   font-display: swap;
 }

@@ -43,6 +43,11 @@ type TaskGraph struct {
 	OrbitView    *OrbitViewState  `json:"orbitView,omitempty"`
 }
 
+type BoardSnapshot struct {
+	Events []Event   `json:"events"`
+	Graph  TaskGraph `json:"graph"`
+}
+
 type dependencyQueryer interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 }
@@ -92,35 +97,47 @@ func (s *Service) taskDependencies(ctx context.Context, queryer dependencyQuerye
 }
 
 func (s *Service) GetTaskGraph(ctx context.Context, day string) (TaskGraph, error) {
+	snapshot, err := s.GetBoardSnapshot(ctx, day)
+	return snapshot.Graph, err
+}
+
+// GetBoardSnapshot reads the ranked rows once. The graph uses exactly the
+// same set of visible tasks, even if the CLI edits the day during this read.
+func (s *Service) GetBoardSnapshot(ctx context.Context, day string) (BoardSnapshot, error) {
 	day, err := normalizeBoardDay(day)
 	if err != nil {
-		return TaskGraph{}, err
+		return BoardSnapshot{}, err
 	}
-	events, err := s.GetBoardEvents(ctx, day)
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
-		return TaskGraph{}, err
+		return BoardSnapshot{}, err
+	}
+	defer tx.Rollback()
+	events, err := readRankedBoard(ctx, tx, day, s.now().Format(dateLayout))
+	if err != nil {
+		return BoardSnapshot{}, err
 	}
 	visible := make(map[int64]bool, len(events))
 	for _, event := range events {
 		visible[event.ID] = true
 	}
-	dependencies, err := s.taskDependencies(ctx, s.db, visible)
+	dependencies, err := s.taskDependencies(ctx, tx, visible)
 	if err != nil {
-		return TaskGraph{}, err
+		return BoardSnapshot{}, err
 	}
-	positions, err := s.visibleGraphPositions(ctx, s.db, day, visible)
+	positions, err := s.visibleGraphPositions(ctx, tx, day, visible)
 	if err != nil {
-		return TaskGraph{}, err
+		return BoardSnapshot{}, err
 	}
 	graph := TaskGraph{Day: day, Dependencies: dependencies, Positions: positions}
-	view, err := readOrbitView(ctx, s.db, day, nil)
+	view, err := readOrbitView(ctx, tx, day, nil)
 	if err != nil {
-		return TaskGraph{}, err
+		return BoardSnapshot{}, err
 	}
 	if view.Revision > 0 {
 		graph.OrbitView = &view
 	}
-	return graph, nil
+	return BoardSnapshot{Events: events, Graph: graph}, nil
 }
 
 func (s *Service) visibleGraphPositions(ctx context.Context, queryer dependencyQueryer, day string, visible map[int64]bool) ([]TaskPosition, error) {

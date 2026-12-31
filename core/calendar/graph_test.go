@@ -3,6 +3,7 @@ package calendar
 import (
 	"context"
 	"math"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -21,6 +22,34 @@ func graphTestService(t *testing.T, day string) (*Service, int64, int64) {
 		t.Fatalf("seed board: %v", err)
 	}
 	return service, first, second
+}
+
+func TestBoardSnapshotMatchesRankedBoardAndVisibleGraph(t *testing.T) {
+	const day = "2026-03-02"
+	service, first, second := graphTestService(t, day)
+	ctx := context.Background()
+	if _, err := service.AddTaskDependency(ctx, first, second); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.SaveGraphPositions(ctx, day, []TaskPosition{{EventID: second, X: 70, Y: 80}}); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := service.GetBoardEvents(ctx, day)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := service.GetBoardSnapshot(ctx, day)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 2 || !reflect.DeepEqual(rows, snapshot.Events) {
+		t.Fatalf("snapshot differs from ranked board: %+v", snapshot.Events)
+	}
+	graph := snapshot.Graph
+	if graph.Day != day || len(graph.Dependencies) != 1 || !graph.Dependencies[0].Dependent.OnBoard ||
+		graph.Dependencies[0].Prerequisite.ID != first || len(graph.Positions) != 1 || graph.Positions[0].EventID != second {
+		t.Fatalf("wrong graph in board snapshot: %+v", graph)
+	}
 }
 
 func TestGraphEdgesValidateIDsSelfDuplicatesAndCycles(t *testing.T) {

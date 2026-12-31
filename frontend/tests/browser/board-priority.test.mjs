@@ -42,6 +42,65 @@ function seedOrderedBoard(initialRows) {
   }}
 }
 
+test('desktop reads cards and blockers once, keeping the cards if the graph fails', async () => {
+  const browser = await webkit.launch()
+  try {
+    const page = await browser.newPage()
+    page.setDefaultTimeout(4500)
+    await page.clock.setFixedTime(new Date(2026, 1, 1, 12))
+    await page.addInitScript(() => {
+      localStorage.setItem('catendar-home-view', 'board')
+      const day = '2026-02-01'
+      const events = [1, 2].map(id => ({ id, title: 'Task ' + id, start: day, phase: 'todo',
+        description: '', result: '', allDay: true, color: '#687386', bold: false }))
+      const graph = { day, positions: [], dependencies: [{ prerequisite: events[0], dependent: events[1] }] }
+      window.reads = []
+      window.go = { main: { CalendarApp: {
+        GetBoardSnapshot: async () => {
+          window.reads.push('snapshot')
+          if (sessionStorage.fail) throw new Error('Unavailable dependency data')
+          return { events, graph }
+        },
+        GetBoardEvents: async () => { window.reads.push('cards'); return events },
+        GetTaskGraph: async () => { window.reads.push('graph'); throw new Error('Unavailable dependency data') }
+      } } }
+    })
+    await page.goto(server.resolvedUrls.local[0])
+    await page.locator('[data-task-id="2"] .blocked').waitFor()
+    assert.deepEqual(await page.evaluate(() => window.reads), ['snapshot'])
+    await page.evaluate(() => { sessionStorage.fail = '1' })
+    await page.reload()
+    await page.locator('[data-task-id="2"]').waitFor()
+    await page.locator('.error-banner').waitFor()
+    assert.deepEqual(await page.evaluate(() => window.reads), ['snapshot', 'cards', 'graph'])
+  } finally {
+    await browser.close()
+  }
+})
+
+test('Board defers the large Medium face until CJK text needs emphasis', async () => {
+  const browser = await webkit.launch()
+  try {
+    const page = await browser.newPage()
+    const requests = []
+    page.on('request', request => {
+      const path = new URL(request.url()).pathname
+      if (path.startsWith('/fonts/')) requests.push(path.split('/').pop())
+    })
+    await page.clock.setFixedTime(new Date(2026, 1, 1, 12))
+    await page.addInitScript(seedOrderedBoard)
+    await page.goto(server.resolvedUrls.local[0])
+    await page.locator('.card .edit-title').first().waitFor()
+    await page.evaluate(() => document.fonts.ready)
+    const initial = ['wenkai-medium-latin.woff2', 'wenkai-regular.woff']
+    assert.deepEqual(requests.slice().sort(), initial)
+    await page.evaluate(() => document.fonts.load('600 15px "Catendar WenKai"', '月面照片'))
+    assert.deepEqual(requests.slice().sort(), ['wenkai-medium-cjk.woff', ...initial])
+  } finally {
+    await browser.close()
+  }
+})
+
 test('Board uses the bundled text face and reserves heavier titles for explicit emphasis', async () => {
   const browser = await webkit.launch()
   try {

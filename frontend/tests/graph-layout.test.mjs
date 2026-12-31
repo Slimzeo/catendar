@@ -175,6 +175,26 @@ function sampleOrbit(layout, camera, size) {
   })
 }
 
+test('returning to a crowded lane preserves geometry but refreshes tasks, links and placements', async () => {
+  const { layoutKanbanOrbit } = await server.ssrLoadModule('/src/components/graph/kanbanOrbit.ts')
+  const options = { ...orbitLayoutModule.DEFAULT_ORBIT_OPTIONS, innerRadius: 85, rankSpacing: 44, startAngle: .12 }
+  const tasks = Array.from({ length: 16 }, (_, i) => ({
+    id: i + 1, title: 'Task ' + i, phase: 'todo', priority: i + 1, blocked: 0
+  }))
+  const links = [{ prerequisiteId: 1, dependentId: 2 }]
+  const first = layoutKanbanOrbit(tasks, links, options)
+  const edited = tasks.map(task => ({ ...task, title: 'Updated ' + task.id, color: '#cf6380' }))
+  const next = layoutKanbanOrbit(edited, links, options)
+  const geometry = model => model.planets.map(p => [p.angle, p.tilt, p.radius])
+  assert.deepEqual(geometry(next), geometry(first))
+  assert.equal(next.routes[0].source.task, edited[0])
+  assert.equal(next.byId.get(1).color, '#cf6380')
+  const pinned = layoutKanbanOrbit(edited, [], { ...options, placements: { 1: { angle: .8, inclination: .15 } } })
+  assert.ok(Math.abs(pinned.byId.get(1).angle - .8) < 1e-8)
+  assert.equal(pinned.routes.length, 0)
+  assert.deepEqual(geometry(layoutKanbanOrbit(tasks, links, options)), geometry(first))
+})
+
 test('3D force spreads crowded planets while preserving radii, placements and arrow direction', () => {
   const { layoutPriorityOrbit, DEFAULT_ORBIT_OPTIONS } = orbitLayoutModule
   const { separateOrbitPlanets } = orbitForceModule

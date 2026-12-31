@@ -772,5 +772,10 @@ onUnmounted(() => cleanup?.())
   .orbit-options-trigger, .orbit-options :deep(button) { transition: background-color var(--motion-fast, 120ms) ease-out; }
   @keyframes orbit-options-in { from { opacity: .75; transform: translateY(-3px); } }
 }
-@media (prefers-reduced-motion: reduce) { .orbit-travel { display: none; } }
+@media (prefers-reduced-motion: reduce) {
+  /* Even a .01ms transition can keep the previous hit box until WebKit's
+     next frame. A second drag needs the reordered positions immediately. */
+  .orbit-object, .orbit-planet, .orbit-label { transition-property: none; }
+  .orbit-travel { display: none; }
+}
 </style>

@@ -1,5 +1,5 @@
 import { relaxOrbitPositions } from './orbitForceLayout'
-import { layoutPriorityOrbit, usableEdges, type OrbitCamera, type OrbitOptions, type OrbitPoint,
+import { layoutPriorityOrbit, usableEdges, type OrbitCamera, type OrbitLayout, type OrbitOptions, type OrbitPoint,
   type PriorityGraphEdge, type PriorityGraphNode, type PriorityPhase } from './priorityOrbitLayout'
 
 const turn = 2 * Math.PI
@@ -61,6 +61,23 @@ function orbitAngles(position: OrbitPoint) {
   return { angle: Math.atan2(position.z, position.x), tilt: Math.atan2(position.y, Math.hypot(position.x, position.z)) }
 }
 
+// A return from Board can remount the same lane, first without links and
+// then with them. Keep the two most recent solutions per lane, never tasks.
+const solutions = lanes.map(() => new Map<string, ReturnType<typeof orbitAngles>[]>())
+function relaxedAngles(lane: number, seed: OrbitLayout, placements: OrbitOptions['placements']) {
+  const key = JSON.stringify([
+    seed.tasks.map(({ task, position: p }) => [task.id, p.x, p.y, p.z, !!placements?.[task.id]]),
+    seed.edges.map(e => [e.prerequisiteId, e.dependentId])
+  ])
+  const cache = solutions[lane]
+  const previous = cache.get(key)
+  if (previous) return previous
+  const angles = relaxOrbitPositions(seed, placements).map(orbitAngles)
+  if (cache.size >= 2) cache.delete(cache.keys().next().value!)
+  cache.set(key, angles)
+  return angles
+}
+
 // Evaluate sphere silhouettes only. Captions follow their planets freely.
 function overlaps(planets: PlanetOrbit[], region: ReturnType<typeof orbitRegions>[number]) {
   let count = 0
@@ -101,8 +118,8 @@ export function layoutKanbanOrbit(nodes: readonly PriorityGraphNode[], dependenc
       const region = orbitRegions(752, 384, lanes.map(() => seed.outerRadius), options.viewportPaddingScale)[i]
       const before = overlaps(base, region)
       if (before) {
-        const solved = relaxOrbitPositions(seed, options.placements)
-        const candidate = base.map((p, index) => options.placements?.[p.task.id] ? p : { ...p, ...orbitAngles(solved[index]) })
+        const solved = relaxedAngles(i, seed, options.placements)
+        const candidate = base.map((p, index) => options.placements?.[p.task.id] ? p : { ...p, ...solved[index] })
         if (overlaps(candidate, region) < before) chosen = candidate
       }
     }

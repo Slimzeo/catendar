@@ -172,6 +172,7 @@ export const useEventsStore = defineStore('events', () => {
   async function fetchEvents() {
     const key = scope.value
     const request = ++latestFetch
+    const graphRequest = ++latestGraph
     if (loadedScope.value !== key) {
       loadedScope.value = key
       events.value = []
@@ -180,15 +181,23 @@ export const useEventsStore = defineStore('events', () => {
     loading.value = true
     error.value = null
     try {
-      const rows = calendar.viewMode !== 'month'
-        ? await eventApi.getBoardEvents(calendar.focusedDate)
-        : await eventApi.getEvents(format(calendar.visibleStart, 'yyyy-MM-dd'), format(calendar.visibleEnd, 'yyyy-MM-dd'))
+      const { events: rows, graph: snapshot } = calendar.viewMode !== 'month'
+        ? await eventApi.getBoardSnapshot(calendar.focusedDate)
+        : {
+            events: await eventApi.getEvents(format(calendar.visibleStart, 'yyyy-MM-dd'), format(calendar.visibleEnd, 'yyyy-MM-dd')),
+            graph: undefined
+          }
       if (request === latestFetch && key === scope.value) {
         events.value = rows.map(row => {
           const move = moves.get(row.id)
           return move?.scope === key ? { ...row, phase: move.phase } : row
         })
-        void fetchTaskGraph()
+        // Publish both halves in one Vue update. A newer dependency edit
+        // still wins if it finished while this snapshot was in transit.
+        if (graphRequest === latestGraph && calendar.viewMode !== 'month') {
+          if (snapshot) graph.value = snapshot
+          else void fetchTaskGraph()
+        }
         if (calendar.viewMode !== 'month') void fetchTrash()
       }
     } catch (cause) {

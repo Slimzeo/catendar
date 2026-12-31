@@ -24,6 +24,7 @@ import { isEventPhase } from '@/constants/eventPhases'
 import {
   GetEvents,
   GetBoardEvents,
+  GetBoardSnapshot,
   ReorderBoardEvent,
   CreateEvent,
   UpdateEvent,
@@ -133,10 +134,18 @@ export const eventApi = {
     return events.map(normalizeEvent)
   },
 
-  getBoardEvents: async (day: string): Promise<CalendarEvent[]> => {
-    if (!('go' in window)) return []
-    const events = await GetBoardEvents(day)
-    return events.map(normalizeEvent)
+  getBoardSnapshot: async (day: string): Promise<{ events: CalendarEvent[]; graph?: TaskGraph }> => {
+    if (!('go' in window)) return { events: [] }
+    if (bridgeMethod('CalendarApp', 'GetBoardSnapshot')) {
+      try {
+        const { events, graph } = await GetBoardSnapshot(day)
+        return { events: events.map(normalizeEvent), graph: normalizeTaskGraph(graph as TaskGraph, day) }
+      } catch {
+        // Keep cards usable if the graph read fails. Separate reads below
+        // preserve the existing error for whichever part failed.
+      }
+    }
+    return { events: (await GetBoardEvents(day)).map(normalizeEvent) }
   },
 
   createEvent: async (input: EventInput): Promise<CalendarEvent> => {

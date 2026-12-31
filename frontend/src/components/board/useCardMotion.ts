@@ -9,12 +9,15 @@ type Column = { phase: EventPhase; events: CalendarEvent[] }
 function cardPositions(board: HTMLElement) {
   const positions = new Map<string, { element: HTMLElement; top: number; left: number }>()
   for (const list of board.querySelectorAll<HTMLElement>('.card-list')) {
+    const cards = list.querySelectorAll<HTMLElement>('article[data-task-id]')
+    if (!cards.length) continue
     const listBox = list.getBoundingClientRect()
-    for (const element of list.querySelectorAll<HTMLElement>('article[data-task-id]')) {
+    const scrollTop = list.scrollTop
+    for (const element of cards) {
       const box = element.getBoundingClientRect()
       if (box.bottom < listBox.top || box.top > listBox.bottom) continue
       positions.set(element.dataset.taskId!, {
-        element, top: box.top - listBox.top + list.scrollTop, left: listBox.left
+        element, top: box.top - listBox.top + scrollTop, left: listBox.left
       })
     }
   }

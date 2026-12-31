@@ -12,6 +12,8 @@ export function AddTaskDependency(arg1:number,arg2:number):Promise<calendar.Task
 
 export function GetEvents(arg1:string,arg2:string):Promise<Array<calendar.Event>>;
 
+export function GetBoardSnapshot(arg1:string):Promise<calendar.BoardSnapshot>;
+
 export function GetTaskGraph(arg1:string):Promise<calendar.TaskGraph>;
 
 export function GetTrash():Promise<Array<calendar.TrashItem>>;

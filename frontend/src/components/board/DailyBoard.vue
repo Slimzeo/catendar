@@ -545,12 +545,7 @@ function isOverdue(event: CalendarEvent): boolean {
   return Boolean(event.deadline && event.phase !== 'done' && event.deadline < selectedDate.value)
 }
 
-function mailUrl(event: CalendarEvent): string | undefined {
-  return syncSources.active.email ? sourceEmailUrl(event.description) : undefined
-}
-
-function cardDescription(event: CalendarEvent): string {
-  const url = sourceEmailUrl(event.description)
+function cardDescription(event: CalendarEvent, url?: string): string {
   if (!url) return event.description
   return event.description
     .split(url)
@@ -559,14 +554,24 @@ function cardDescription(event: CalendarEvent): string {
     .trim()
 }
 
-function openMail(event: CalendarEvent) {
-  const url = mailUrl(event)
-  if (url) emit('open-email', url)
-}
-
-function hasMeta(event: CalendarEvent): boolean {
-  return Boolean((themeStore.showTime && eventTime(event)) || event.deadline || mailUrl(event))
-}
+// Selection, drag hints and typing into Quick Add all rerender the board.
+// Keep date formatting, source parsing and tint calculation off that path.
+const displayColumns = computed(() => columns.value.map(({ phase, events }) => ({
+  phase,
+  events,
+  cards: events.map((calendarEvent, index) => {
+    const url = sourceEmailUrl(calendarEvent.description)
+    const mail = syncSources.active.email ? url : undefined
+    const time = themeStore.showTime ? eventTime(calendarEvent) : ''
+    const deadline = calendarEvent.deadline ? deadlineLabel(calendarEvent.deadline) : ''
+    return {
+      calendarEvent, mail, time, deadline,
+      hasMeta: Boolean(time || deadline || mail),
+      description: cardDescription(calendarEvent, url),
+      style: cardStyle(calendarEvent, phase, index, events.length)
+    }
+  })
+})))
 
 // Priority remains legible across a column even with a desaturated surface.
 function cardStyle(
@@ -886,7 +891,7 @@ defineExpose({
   >
     <p class="sr-only" role="status" aria-live="polite" aria-atomic="true">{{ rankAnnouncement }}</p>
     <section
-      v-for="column in columns"
+      v-for="column in displayColumns"
       :key="column.phase"
       class="column"
       :class="{ dropping: dragTarget === column.phase, done: column.phase === 'done' }"
@@ -929,7 +934,7 @@ defineExpose({
 
       <div class="card-list hide-scrollbar">
         <article
-          v-for="(calendarEvent, index) in column.events"
+          v-for="({ calendarEvent, mail, time, deadline, hasMeta, description, style }, index) in column.cards"
           :key="calendarEvent.id"
           class="card"
           :class="{
@@ -938,9 +943,9 @@ defineExpose({
             'insert-above': dropInsertion?.beforeId === calendarEvent.id,
             'insert-below': dropInsertion?.phase === column.phase && dropInsertion.beforeId === (column.events[index + 1]?.id ?? 0),
             next: calendarEvent.id === eventsStore.nextReadyId,
-            'no-meta': !hasMeta(calendarEvent)
+            'no-meta': !hasMeta
           }"
-          :style="cardStyle(calendarEvent, column.phase, index, column.events.length)"
+          :style="style"
           :data-task-id="calendarEvent.id"
           :data-selected="selectedId === calendarEvent.id ? 'true' : 'false'"
           :aria-current="selectedId === calendarEvent.id ? 'true' : undefined"
@@ -977,9 +982,9 @@ defineExpose({
             {{ calendarEvent.result }}
           </p>
           <event-description
-            v-if="cardDescription(calendarEvent)"
+            v-if="description"
             class="card-description"
-            :text="cardDescription(calendarEvent)"
+            :text="description"
             :clamp="2"
             @open-email="sourceURL => emit('open-email', sourceURL)"
           />
@@ -993,29 +998,29 @@ defineExpose({
             {{ calendarEvent.result ? 'Edit result' : 'Add result' }}
           </button>
           <div class="card-footer">
-            <div v-if="hasMeta(calendarEvent)" class="card-meta">
-              <span v-if="themeStore.showTime && eventTime(calendarEvent)" class="meta-item">
+            <div v-if="hasMeta" class="card-meta">
+              <span v-if="time" class="meta-item">
                 <svg viewBox="0 0 20 20" aria-hidden="true">
                   <circle cx="10" cy="10" r="7" /><path d="M10 6v4l2.5 1.5" />
                 </svg>
-                {{ eventTime(calendarEvent) }}
+                {{ time }}
               </span>
               <span
-                v-if="calendarEvent.deadline"
+                v-if="deadline"
                 class="meta-item"
                 :class="{ late: isOverdue(calendarEvent) }"
               >
                 <svg viewBox="0 0 20 20" aria-hidden="true">
                   <path d="M5 17V3.5h9l-1.8 3.2L14 10H5" />
                 </svg>
-                Due {{ deadlineLabel(calendarEvent.deadline) }}
+                Due {{ deadline }}
               </span>
               <button
-                v-if="mailUrl(calendarEvent)"
+                v-if="mail"
                 type="button"
                 class="meta-item mail-link"
                 :aria-label="`Open source email for ${calendarEvent.title}`"
-                @click.stop="openMail(calendarEvent)"
+                @click.stop="emit('open-email', mail)"
               >
                 <svg viewBox="0 0 20 20" aria-hidden="true">
                   <rect x="3" y="5" width="14" height="10" rx="2" /><path d="m3.5 6 6.5 5 6.5-5" />
