@@ -6,6 +6,7 @@ package main
 #cgo LDFLAGS: -framework Cocoa
 #include <stdlib.h>
 int catendarUpdateMenu(const char *state);
+int catendarLowPowerMode(void);
 */
 import "C"
 
@@ -14,6 +15,13 @@ import (
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
+
+func (*DesktopMenu) LowPowerMode() bool { return C.catendarLowPowerMode() != 0 }
+
+//export catendarPowerModeChanged
+func catendarPowerModeChanged(enabled C.int) {
+	runtime.EventsEmit(appCtx, "catendar:power-mode", enabled != 0)
+}
 
 // Update returns true only once the commands are installed in the system menu.
 func (*DesktopMenu) Update(state string) bool {

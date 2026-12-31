@@ -37,24 +37,26 @@ function destinations(cell: HTMLElement, bounds: DOMRect) {
 
 // One short acceleration, then a longer arrival. The calendar is still
 // settling when the leading tasks arrive. No layout reads during playback.
-function travel(day: Mark, stop: Stop, origin: DOMRect, outward: boolean, delay: number, board: boolean) {
+function travel(day: Mark, stop: Stop, origin: DOMRect, flight: Flight, delay: number, board: boolean) {
+  const { outward, saving } = flight
   const from = outward ? day : stop, to = outward ? stop : day
   const dx = to.x - from.x, dy = to.y - from.y
   const reach = Math.hypot(dx, dy)
   const bend = Math.min(board ? 35 : 78, reach * (board ? .09 : .18))
   const direction = (outward ? 1 : -1) * (day.x > stop.x ? 1 : -1)
   const frames: Keyframe[] = []
-  for (let i = 0; i <= 26; i++) {
-    const t = i / 26
-    const p = glide(clamp((t - .055) / .945))
+  const steps = saving ? 18 : 26
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps
+    const p = glide(t, .055, saving)
     const arc = 4 * p * (1 - p) * bend * direction / (reach || 1)
     const x = from.x + dx * p + dy * arc - origin.left
     const y = from.y + dy * p - dx * arc - origin.top
-    const q = board ? p : glide(clamp((t - .065) / .935))
+    const q = board ? p : glide(t, .065, saving)
     const size = from.size + (to.size - from.size) * q
     const opacity = stop.chip ? 1 : clamp(((outward ? 1 - t : t) - .1) / .32)
     frames.push({
-      offset: delay + t * .82, opacity,
+      offset: delay + t * (saving ? .90 : .82), opacity,
       transform: 'translate3d(' + x + 'px,' + y + 'px,0) scale(' + size / day.size + ')'
     })
   }
@@ -62,13 +64,13 @@ function travel(day: Mark, stop: Stop, origin: DOMRect, outward: boolean, delay:
 }
 
 function carry(flight: Flight, id: string, day: Mark, stop: Stop, origin: DOMRect, board: boolean, delay: number) {
-  const { outward, animate } = flight
+  const { outward, animate, saving } = flight
   const marker = document.createElement('div')
   marker.dataset.flightId = id
   marker.style.setProperty('--size', day.size + 'px')
   marker.style.backgroundColor = stop.color || day.node.style.getPropertyValue(board ? '--event-color' : '--task-color')
   flight.layer.append(marker)
-  animate(marker, travel(day, stop, origin, outward, delay, board))
+  animate(marker, travel(day, stop, origin, flight, delay, board))
 
   if (board) {
     day.node.setAttribute('data-flying', '')
@@ -92,7 +94,7 @@ function carry(flight: Flight, id: string, day: Mark, stop: Stop, origin: DOMRec
       label.classList.toggle('bold', !!day.node.querySelector('h3.bold'))
       marker.append(label)
       const leave = outward ? delay + .025 : delay + .11
-      const land = outward ? delay + .665 : delay + .64
+      const land = delay + (saving ? .75 : outward ? .665 : .64)
       animate(label, [
         { opacity: 0, offset: 0 },
         { opacity: 0, offset: leave },
@@ -110,20 +112,21 @@ function carry(flight: Flight, id: string, day: Mark, stop: Stop, origin: DOMRec
     texture.getContext('2d')?.drawImage(surface, 0, 0)
     marker.append(texture)
     animate(texture, outward ? fade(delay + .28, delay + .59, false) : fade(delay + .12, delay + .43, true))
-    animate(day.node, outward ? fade(delay, delay + .14, false) : fade(delay + .55, delay + .82, true))
+    animate(day.node, outward ? fade(delay, delay + .14, false)
+      : fade(delay + (saving ? .72 : .55), delay + (saving ? .9 : .82), true))
   }
   if (stop.chip) {
     const dot = stop.chip.querySelector('.event-dot')!
     animate(dot, [{ opacity: 0 }, { opacity: 0 }])
     // Let the moving title reach the chip before handing it to live text.
     animate(stop.chip, outward
-      ? fade(delay + (board ? .65 : .57), delay + .82, true)
+      ? fade(delay + (saving ? .75 : board ? .65 : .57), delay + (saving ? .9 : .82), true)
       : fade(delay, delay + .2, false))
   }
 }
 
 export function connectMonth(flight: Flight, from: Scene, to: Scene, date: string) {
-  const { outward, animate } = flight
+  const { outward, animate, saving } = flight
   const month = from.view.matches('.calendar') ? from : to
   const day = month === from ? to : from
   const board = day.view.matches('.board')
@@ -137,7 +140,8 @@ export function connectMonth(flight: Flight, from: Scene, to: Scene, date: strin
   const focus = center(cell?.getBoundingClientRect() ?? frame)
   const stops = cell ? destinations(cell, month.bounds) : new Map<string, Stop>()
   // Distance to the selected day sets the order, independent of month length.
-  const neighbours = [...panel.querySelectorAll<HTMLElement>('.calendar-cell')].flatMap(other => {
+  // In low power the panel carries the surrounding days as a single layer.
+  const neighbours = saving ? [] : [...panel.querySelectorAll<HTMLElement>('.calendar-cell')].flatMap(other => {
     const list = other.querySelector('.events-container')
     if (other === cell || !list?.childElementCount) return []
     const c = center(other.getBoundingClientRect())
@@ -148,7 +152,7 @@ export function connectMonth(flight: Flight, from: Scene, to: Scene, date: strin
   animate(flight.echo, fade(.12, .59, false))
   panel.style.transformOrigin = x + 'px ' + y + 'px'
   flight.cleanup.push(() => panel.style.removeProperty('transform-origin'))
-  const zoom = board ? 'scale(1.15)' : 'scale(1.24)'
+  const zoom = saving ? 'scale(1.09)' : board ? 'scale(1.15)' : 'scale(1.24)'
   animate(panel, outward ? [
     { transform: zoom, offset: 0 },
     { transform: zoom, offset: .12, easing: 'cubic-bezier(.24,.62,.15,1)' },
@@ -177,7 +181,7 @@ export function connectMonth(flight: Flight, from: Scene, to: Scene, date: strin
     const stop = stops.get(id)
     if (!stop || (!stop.chip && count >= 12)) continue
     const delay = .012 + (stop.chip ? 0 : .038) + .081 * (1 - Math.exp(-count * .35))
-    carry(flight, id, mark, stop, day.bounds, board, delay)
+    carry(flight, id, mark, stop, day.bounds, board, saving ? delay * .6 : delay)
     count++
   }
 }

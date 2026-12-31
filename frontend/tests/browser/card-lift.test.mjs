@@ -13,8 +13,16 @@ after(async () => {
 
 function seedBoard() {
   localStorage.setItem('catendar-home-view', 'board')
+  window.runtime = {
+    WindowSetAlwaysOnTop() {},
+    EventsOnMultiple(name, listener) {
+      if (name === 'catendar:power-mode') window.power = listener
+      return () => {}
+    }
+  }
   const task = { id: 1, title: 'Review the layout', phase: 'progressing', allDay: true, description: '', color: '#ad617d' }
   window.go = { main: {
+    DesktopMenu: { LowPowerMode: async () => false },
     CalendarApp: {
       GetBoardEvents: async day => [{ ...task, start: day }, { ...task, id: 2, title: 'Plan', start: day, phase: 'done' }],
       SetBoardEventPhase: (id, phase, day) => new Promise((resolve, reject) => {
@@ -46,7 +54,8 @@ for (const engine of [webkit, chromium]) {
       const swatch = done.locator('[data-pigment="1"]')
       const ghost = page.locator('.lifted')
       await done.locator('[data-pigment="2"]').waitFor()
-      for (const success of [false, true]) {
+      for (const [saving, success] of [[false, false], [true, false], [false, true]]) {
+        await page.evaluate(enabled => window.power(enabled), saving)
         const title = source.locator('.edit-title')
         await title.hover()
         await source.evaluate(el => Promise.all(el.getAnimations().map(animation => animation.finished)))
@@ -56,10 +65,14 @@ for (const engine of [webkit, chromium]) {
         await page.mouse.move(start.x + 9, start.y + 7)
         await page.mouse.down()
         await page.mouse.move(target.x + 60, target.y + 120, { steps: 12 })
-        await ghost.waitFor()
-        const origin = await ghost.evaluate(el => getComputedStyle(el).transformOrigin.split(' ').map(parseFloat))
-        assert.ok(Math.abs(origin[0] - start.x - 9 + card.x) < 2)
-        assert.ok(Math.abs(origin[1] - start.y - 7 + card.y) < 2)
+        if (saving) {
+          assert.equal(await ghost.count(), 0, 'use the native drag image while saving power')
+        } else {
+          await ghost.waitFor()
+          const origin = await ghost.evaluate(el => getComputedStyle(el).transformOrigin.split(' ').map(parseFloat))
+          assert.ok(Math.abs(origin[0] - start.x - 9 + card.x) < 2)
+          assert.ok(Math.abs(origin[1] - start.y - 7 + card.y) < 2)
+        }
         assert.equal(await page.locator('[data-task-id="1"]').count(), 1)
         await page.mouse.up()
         await done.locator('[data-task-id="1"]').waitFor()

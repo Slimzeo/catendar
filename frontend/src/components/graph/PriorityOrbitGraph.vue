@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { isLowPower } from '@/composables/usePowerMode'
 import type { OrbitView } from '@/types'
 import { workspaceDropTarget, type WorkspaceDrop } from '@/utils/workspaceDrop'
 import { dependencyChain, homeCamera, lanes, layoutKanbanOrbit, phaseLabel } from './kanbanOrbit'
@@ -49,7 +50,8 @@ const appearance = computed(() => resolveOrbitAppearance(props.day, props.view?.
 const options = computed(() => ({ ...resolveOrbitOptions(props.nodes, props.view?.layout),
   innerRadius: 85, rankSpacing: 44, startAngle: .12, camera: homeCamera, ...props.options }))
 const wide = ref(false)
-const layout = computed(() => layoutKanbanOrbit(props.nodes, props.edges, options.value))
+// Changing power mode while reading a graph must not rearrange its planets.
+const layout = computed(() => layoutKanbanOrbit(props.nodes, props.edges, options.value, isLowPower() ? 24 : undefined))
 const model = computed(() => {
   const system = layout.value
   if (!wide.value) return system
@@ -101,7 +103,7 @@ let lastPointer = { x: 0, y: 0 }
 
 function paint() {
   cameraDirty = false
-  scene?.project(camera, orbitElapsed, periodScale.value, props.selectedId)
+  scene?.project(camera, orbitElapsed, periodScale.value, props.selectedId, isLowPower())
   if (selected.value || scene?.transitioning()) updateFocus()
 }
 function measureFrame() {
@@ -143,12 +145,17 @@ function drawFrame(now: number) {
   const elapsed = last === undefined ? 0 : Math.max(0, now - last)
   last = now
   const presentingChain = !!selected.value || scene?.transitioning()
+  const saving = isLowPower()
+  const deferSpin = saving && (held || drag || cameraDirty || scene?.transferring())
   const orbiting = !switching && !presentingChain && !held && orbitOn.value
   if (orbiting) orbitElapsed += elapsed
   if (orbiting || cameraDirty) paint()
   if (scene?.transitioning()) scene.advanceFocus(elapsed)
   if (scene?.transferring()) scene.advanceTransfers(elapsed, reduced.value)
-  if (!switching && !presentingChain && spinOn.value) { spinElapsed += elapsed; scene?.spin(spinElapsed) }
+  if (!switching && !presentingChain && spinOn.value && !deferSpin) {
+    spinElapsed += elapsed
+    scene?.spin(spinElapsed, saving)
+  }
   if (!switching && !reduced.value) scene?.flow(elapsed, chain.value?.routes)
   frame = 0
   syncMotion()

@@ -140,7 +140,7 @@ export function createOrbitScene(stage: HTMLElement) {
   }
 
   // A revolution changes positions along each curve, never the curve itself.
-  function projectTracks(camera: OrbitCamera) {
+  function projectTracks(camera: OrbitCamera, segments: number) {
     if (camera === lastCamera) return
     lastCamera = camera
     sky?.style.setProperty('--sky-x', px(-camera.yaw * 14))
@@ -148,8 +148,8 @@ export function createOrbitScene(stage: HTMLElement) {
     for (const track of tracks) {
       const p = bodies.get(Number(track.dataset.track))!.planet
       let path = ''
-      for (let i = 0; i < 112; i++) {
-        const point = projectPlanet(regions[p.lane], camera, p.radius, Math.PI * 2 * i / 112, p.tilt)
+      for (let i = 0; i < segments; i++) {
+        const point = projectPlanet(regions[p.lane], camera, p.radius, Math.PI * 2 * i / segments, p.tilt)
         path += (i ? 'L' : 'M') + point.x.toFixed(1) + ' ' + point.y.toFixed(1)
       }
       track.setAttribute('d', path + 'Z')
@@ -176,7 +176,7 @@ export function createOrbitScene(stage: HTMLElement) {
     }
   }
 
-  function project(camera: OrbitCamera, elapsed: number, periodScale: number, selectedId: number | null) {
+  function project(camera: OrbitCamera, elapsed: number, periodScale: number, selectedId: number | null, saving: boolean) {
     if (!regions.length) return
     if (labelsDirty || measuredSelection !== selectedId) {
       for (const body of bodies.values()) {
@@ -188,7 +188,7 @@ export function createOrbitScene(stage: HTMLElement) {
       labelsDirty = false
       measuredSelection = selectedId
     }
-    projectTracks(camera)
+    projectTracks(camera, saving ? 64 : 112)
     const laneAngles = lanes.map(lane => (elapsed % (lane.period * periodScale * 1000)) / (lane.period * periodScale * 1000) * Math.PI * 2)
     const panoramic = focusedId === null && !flight
     for (const body of bodies.values()) {
@@ -301,8 +301,17 @@ export function createOrbitScene(stage: HTMLElement) {
     if (changed) drawLinks()
   }
 
-  function spin(elapsed: number) {
-    for (const body of bodies.values()) body.render?.(elapsed)
+  // Initial binding always paints every surface. During low-power playback
+  // spread CPU texture updates over six frames, independent of depth sorting.
+  const batches = 6
+  let batch = 0
+  function spin(elapsed: number, saving = false) {
+    let i = 0
+    for (const body of bodies.values()) {
+      if (!saving || i % batches === batch) body.render?.(elapsed)
+      i++
+    }
+    if (saving) batch = (batch + 1) % batches
   }
   function nextLight(active?: ReadonlySet<string>) {
     let delay = Infinity

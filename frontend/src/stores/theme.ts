@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { nextTick, ref } from 'vue'
 import { eventColors } from '@/constants/eventColors'
 import { eventPhases } from '@/constants/eventPhases'
+import { isLowPower } from '@/composables/usePowerMode'
 import type { EventPhase } from '@/types'
 
 const THEME_KEY = 'catendar-theme'
@@ -123,8 +124,9 @@ export const useThemeStore = defineStore('theme', () => {
       }
     }
 
+    const saving = isLowPower()
     if (!document.startViewTransition || window.matchMedia('(prefers-reduced-motion: reduce)').matches ||
-        !CSS.supports('mask-position', 'calc(1px * mod(round(down, 2.5, 1), 2)) 0')) {
+        (!saving && !CSS.supports('mask-position', 'calc(1px * mod(round(down, 2.5, 1), 2)) 0'))) {
       updateTheme()
       return
     }
@@ -132,7 +134,7 @@ export const useThemeStore = defineStore('theme', () => {
     const transition = document.startViewTransition(async () => {
       if (activeTransition !== transition) return
       clearRipples = seedRipples(root.style)
-      root.dataset.themeTransition = ''
+      root.dataset.themeTransition = saving ? 'low-power' : ''
       updateTheme()
       await nextTick()
     })

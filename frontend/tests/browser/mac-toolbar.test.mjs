@@ -29,8 +29,12 @@ function seedMac(systemMenu = false) {
       return () => listeners.delete(key)
     }
     host.select = key => listeners.get('catendar:menu-command')(key)
+    host.power = enabled => listeners.get('catendar:power-mode')(enabled)
     window.runtime.WindowSetAlwaysOnTop = on => { host.pin = on }
-    window.go.main.DesktopMenu = { Update: async json => { host.items = JSON.parse(json); return true } }
+    window.go.main.DesktopMenu = {
+      LowPowerMode: async () => false,
+      Update: async json => { host.items = JSON.parse(json); return true }
+    }
     window.go.main.AISyncApp.GetConversationSync = async () => ({ state: host.starts ? 'running' : 'idle', pending: 2 })
     window.go.main.AISyncApp.GetAIPreferences = async () => ({
       settings: { provider: 'codex', codexPath: '', claudePath: '' }, agents: []
@@ -330,6 +334,26 @@ for (const engine of [webkit, chromium]) {
 
       await page.getByRole('button', { name: 'Use dark theme' }).click()
       const firstOrigin = await checkInk()
+      await checkTheme('dark')
+      const waves = await page.evaluate(async () => {
+        window.testMenu.power(true)
+        window.testMenu.select('theme')
+        const transition = window.themeTransitions.at(-1)
+        await transition.ready
+        const names = document.getAnimations().map(a => a.animationName).filter(n => n?.startsWith('theme-'))
+        const mask = getComputedStyle(document.documentElement, '::view-transition-old(root)').maskImage
+        const gradients = ['a', 'b'].every(id =>
+          getComputedStyle(document.documentElement, '::view-transition-image-pair(ripple-' + id + ')')
+            .backgroundImage.includes('radial-gradient'))
+        window.testMenu.power(false)
+        await transition.finished
+        return { names: names.sort(), mask, gradients }
+      })
+      assert.deepEqual(waves, { names: ['theme-dissolve', 'theme-wave', 'theme-wave'], mask: 'none', gradients: true })
+      await checkTheme('light')
+      assert.equal(await page.locator('.theme-ripple:visible').count(), 0)
+      await page.getByRole('button', { name: 'Use dark theme' }).click()
+      await checkInk()
       await checkTheme('dark')
       await page.evaluate(() => {
         Math.random = () => .8

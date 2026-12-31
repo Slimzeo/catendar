@@ -41,7 +41,7 @@ function constrainToOrbit(point: OrbitPoint, orbitRadius: number) {
   }
 }
 
-export function relaxOrbitPositions(layout: OrbitLayout, placements: OrbitOptions['placements']) {
+export function relaxOrbitPositions(layout: OrbitLayout, placements: OrbitOptions['placements'], ticks = 90) {
   // D3 mutates its inputs. Clone the coordinates and prerequisite links for the simulation.
   const points = layout.tasks.map(({ task, position }) => ({
     ...position,
@@ -66,7 +66,7 @@ export function relaxOrbitPositions(layout: OrbitLayout, placements: OrbitOption
     .force('homeY', forceY((point: Point) => point.start.y).strength(0.055))
     .force('homeZ', forceZ((point: Point) => point.start.z).strength(0.055))
 
-  for (let tick = 0; tick < 90; tick++) {
+  for (let tick = 0; tick < ticks; tick++) {
     simulation.tick()
     for (const point of points) {
       if (point.fx !== undefined || point.radius === 0) continue

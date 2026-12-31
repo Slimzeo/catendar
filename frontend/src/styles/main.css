@@ -178,7 +178,7 @@ a {
   mix-blend-mode: normal;
 }
 
-:root[data-theme-transition]::view-transition-old(root) {
+:root[data-theme-transition=""]::view-transition-old(root) {
   z-index: 1;
   --progress: calc(var(--ink-progress) / 48);
   /* Crossfade the entire window. The wash only nudges the old image's
@@ -222,6 +222,53 @@ a {
   mask-position: 0 0,
                  calc(-.5vw - 101vw * mod(var(--frame), 7))
                  calc(-.5vh - 101vh * round(down, var(--frame) / 7, 1)), 0 0, 0 0;
+}
+
+/* The two empty anchors only supply snapshot bounds. Paint each gradient on
+   its image pair: WebKit can omit a translucent new-only snapshot. */
+.theme-ripple { display: none; }
+:root[data-theme-transition="low-power"] .theme-ripple {
+  display: block;
+  position: fixed;
+  pointer-events: none;
+  width: calc(2 * var(--radius));
+  height: calc(2 * var(--radius));
+  margin: calc(-1 * var(--radius));
+}
+.theme-ripple.first {
+  view-transition-name: ripple-a;
+  --radius: var(--ripple-a-radius);
+  top: var(--ripple-a-y);
+  left: var(--ripple-a-x);
+}
+.theme-ripple.second {
+  view-transition-name: ripple-b;
+  --radius: var(--ripple-b-radius);
+  top: var(--ripple-b-y);
+  left: var(--ripple-b-x);
+}
+:root[data-theme-transition="low-power"]::view-transition { animation: none; }
+:root[data-theme-transition="low-power"]::view-transition-old(root) {
+  z-index: 1;
+  animation: theme-dissolve 550ms cubic-bezier(.4,0,.46,1) both;
+}
+::view-transition-new(ripple-a), ::view-transition-new(ripple-b) { animation: none; }
+::view-transition-group(ripple-a) { z-index: 1; opacity: var(--ripple-a-strength); }
+::view-transition-group(ripple-b) { z-index: 1; opacity: var(--ripple-b-strength); }
+::view-transition-image-pair(ripple-a), ::view-transition-image-pair(ripple-b) {
+  background: radial-gradient(closest-side, var(--bg-primary), transparent 68%, var(--bg-primary) 80%, transparent);
+  animation: theme-wave 200ms ease-out both;
+}
+::view-transition-image-pair(ripple-a) { animation-delay: calc(550ms * var(--ripple-a-start)); }
+::view-transition-image-pair(ripple-b) { animation-delay: calc(550ms * var(--ripple-b-start)); }
+@keyframes theme-dissolve {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+@keyframes theme-wave {
+  from { transform: scale(.25); opacity: 0; }
+  36% { opacity: .58; }
+  to { transform: scale(1); opacity: 0; }
 }
 
 @media (prefers-reduced-motion: reduce) {

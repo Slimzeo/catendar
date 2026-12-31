@@ -2,6 +2,7 @@ import { nextTick, onScopeDispose, watch, type Ref } from 'vue'
 import { useEventsStore } from '@/stores/events'
 import { useCalendarStore, type CalendarView } from '@/stores/calendar'
 import { connectMonth } from './monthFlight'
+import { isLowPower } from './usePowerMode'
 import { capture, connectDayViews, createFlight, type Flight } from './workspaceFlight'
 
 type DayView = 'board' | 'graph'
@@ -175,7 +176,8 @@ export function useWorkspaceMotion(area: Ref<HTMLElement | null>, disabled: () =
     pair = route
     const duration = route === 'graph' ? (outward ? 670 : 610)
       : route === 'board' ? (outward ? 600 : 540) : (outward ? 610 : 510)
-    const trip = createFlight(root, source, outward, duration)
+    // Reversals must retrace the same path even if the power source changes.
+    const trip = createFlight(root, source, outward, duration, continuing?.saving ?? isLowPower())
     active = trip
     restoreScroll(source, positions[previous])
     if (month) await waitForData(view, date)
