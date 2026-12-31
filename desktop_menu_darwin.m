@@ -3,24 +3,6 @@
 #import <Cocoa/Cocoa.h>
 #import "_cgo_export.h"
 
-int catendarLowPowerMode(void) {
-    @autoreleasepool {
-        if (@available(macOS 12.0, *)) {
-            // One process-lifetime observer, even if the web view reloads.
-            static dispatch_once_t once;
-            dispatch_once(&once, ^{
-                [[NSNotificationCenter defaultCenter]
-                    addObserverForName:NSProcessInfoPowerStateDidChangeNotification
-                    object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
-                        catendarPowerModeChanged(NSProcessInfo.processInfo.lowPowerModeEnabled);
-                    }];
-            });
-            return NSProcessInfo.processInfo.lowPowerModeEnabled;
-        }
-        return 0;
-    }
-}
-
 // The existing App, Edit and Window menus belong to Wails and AppKit.
 @interface CatendarMenuActions : NSObject <NSMenuItemValidation>
 @end

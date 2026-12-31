@@ -11,7 +11,7 @@ after(async () => {
   if (server) await new Promise(resolve => server.httpServer.close(resolve))
 })
 
-function seed(saving = false) {
+function seed() {
   localStorage.setItem('catendar-home-view', 'board')
   const task = { id: 4, title: 'Print', start: '2028-02-29', phase: 'todo', color: '#4295be', allDay: true, description: '' }
   const second = { ...task, id: 8, phase: 'progressing', color: '#ad617d' }
@@ -30,61 +30,7 @@ function seed(saving = false) {
       GetConversationActivity: async () => []
     }
   } }
-  if (saving) {
-    window.runtime = {
-      WindowSetAlwaysOnTop() {},
-      EventsOnMultiple(name, listener) {
-        if (name === 'catendar:power-mode') window.power = listener
-        return () => {}
-      }
-    }
-    window.go.main.DesktopMenu = { LowPowerMode: async () => true }
-  }
 }
-
-test('low power spreads travel over more frames in all six directions and restores normal motion', async () => {
-  const browser = await webkit.launch()
-  try {
-    const page = await browser.newPage({ viewport: { width: 1000, height: 700 }, reducedMotion: 'no-preference' })
-    page.setDefaultTimeout(5000)
-    await page.clock.setFixedTime(new Date(2028, 1, 29, 12))
-    await page.addInitScript(seed, true)
-    await page.goto(server.resolvedUrls.local[0])
-    await page.locator('article[data-task-id="4"]').waitFor()
-    const travel = async name => {
-      await page.getByRole('button', { name, exact: true }).click()
-      const peak = await page.locator('.task-flight > *').first().evaluate(el => {
-        const motion = el.getAnimations()[0]
-        const duration = motion.effect.getTiming().duration
-        const now = motion.currentTime
-        const at = time => {
-          motion.currentTime = time
-          const box = el.getBoundingClientRect()
-          return [box.x + box.width / 2, box.y + box.height / 2]
-        }
-        const distance = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1])
-        let largest = 0
-        for (let t = 0; t < duration; t += 1000 / 30) {
-          largest = Math.max(largest, distance(at(t), at(Math.min(t + 1000 / 30, duration))))
-        }
-        const fraction = largest / distance(at(0), at(duration))
-        motion.currentTime = now
-        return fraction
-      })
-      await page.locator('[data-workspace-motion]').waitFor({ state: 'detached' })
-      assert.equal(await page.locator('[data-flying], .workspace-echo, .task-flight').count(), 0)
-      return peak
-    }
-    for (const name of ['Graph', 'Month', 'Board', 'Month', 'Graph', 'Board']) {
-      const peak = await travel(name)
-      assert.ok(peak > 0 && peak < .13, name + ' peak step ' + peak)
-    }
-    await page.evaluate(() => window.power(false))
-    assert.ok(await travel('Graph') > .14)
-  } finally {
-    await browser.close()
-  }
-})
 
 for (const engine of [chromium, webkit]) {
   test(engine.name() + ' connects both daily views to Month across delayed reads and interruptions', async () => {

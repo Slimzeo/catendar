@@ -192,11 +192,6 @@ test('returning to a crowded lane preserves geometry but refreshes tasks, links 
   const pinned = layoutKanbanOrbit(edited, [], { ...options, placements: { 1: { angle: .8, inclination: .15 } } })
   assert.ok(Math.abs(pinned.byId.get(1).angle - .8) < 1e-8)
   assert.equal(pinned.routes.length, 0)
-  const fast = layoutKanbanOrbit(edited, links, { ...options, placements: { 1: { angle: .8, inclination: .15 } } }, 24)
-  assert.ok(Math.abs(fast.byId.get(1).angle - .8) < 1e-8)
-  assert.equal(fast.routes[0].target.task, edited[1])
-  assert.deepEqual(fast.planets.map(p => p.radius), pinned.planets.map(p => p.radius))
-  layoutKanbanOrbit(tasks, links, options, 24)
   assert.deepEqual(geometry(layoutKanbanOrbit(tasks, links, options)), geometry(first))
 })
 

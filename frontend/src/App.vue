@@ -2,10 +2,8 @@
 import { computed } from 'vue'
 import { NConfigProvider, NMessageProvider, darkTheme } from 'naive-ui'
 import { useThemeStore } from './stores/theme'
-import { usePowerMode } from './composables/usePowerMode'
 import MainLayout from './MainLayout.vue'
 
-usePowerMode()
 const themeStore = useThemeStore()
 const theme = computed(() => themeStore.isDark ? darkTheme : null)
 
@@ -84,6 +82,4 @@ const themeOverrides = computed(() => {
       <main-layout />
     </n-message-provider>
   </n-config-provider>
-  <div class="theme-ripple first" aria-hidden="true" />
-  <div class="theme-ripple second" aria-hidden="true" />
 </template>

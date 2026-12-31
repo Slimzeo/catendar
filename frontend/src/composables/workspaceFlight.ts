@@ -3,11 +3,7 @@ const smooth = (n: number) => n * n * (3 - 2 * n)
 
 // Integral of a single asymmetric velocity pulse. Acceleration peaks early,
 // then most of the remaining time is spent gently approaching the endpoint.
-export function glide(t: number, lead: number, saving: boolean) {
-  // With fewer presentation frames, start travelling immediately and widen
-  // the velocity peak. Keep zero velocity at both ends and a longer landing.
-  if (saving) return smooth(t) + 1.25 * t * t * (1 - t) ** 2
-  t = clamp((t - lead) / (1 - lead))
+export function glide(t: number) {
   return 1 - (1 - t) ** 5 * (1 + 5 * t + 15 * t * t)
 }
 
@@ -47,8 +43,7 @@ export function capture(view: HTMLElement) {
 
 export type Scene = ReturnType<typeof capture>
 
-function path(card: Mark, planet: Point, origin: DOMRect, flight: Flight, delay: number) {
-  const { outward, saving } = flight
+function path(card: Mark, planet: Point, origin: DOMRect, outward: boolean, delay: number) {
   const start = outward ? card : planet, end = outward ? planet : card
   const dx = end.x - start.x, dy = end.y - start.y
   const reach = Math.hypot(dx, dy)
@@ -57,18 +52,17 @@ function path(card: Mark, planet: Point, origin: DOMRect, flight: Flight, delay:
   const direction = (outward ? 1 : -1) * (card.rank % 2 ? -1 : 1)
   const frames: Keyframe[] = []
   // Sample once per trip. CSS interpolates the transforms on the compositor.
-  const steps = saving ? 18 : 28
-  for (let i = 0; i <= steps; i++) {
-    const t = i / steps
-    const p = glide(t, .075, saving)
+  for (let i = 0; i <= 28; i++) {
+    const t = i / 28
+    const p = glide(clamp((t - .075) / .925))
     const arc = 4 * p * (1 - p)
-    const lift = saving ? 0 : Math.sin(Math.PI * clamp(t / .265)) ** 2
+    const lift = Math.sin(Math.PI * clamp(t / .265)) ** 2
     const x = start.x + dx * p + direction * bend * arc * dy / (reach || 1)
     const y = start.y + dy * p - direction * bend * arc * dx / (reach || 1) - lift * 3
-    const scale = outward ? glide(t, .14, saving) : smooth(clamp(p * .96 + .04 * t))
+    const scale = outward ? glide(clamp((t - .14) / .86)) : smooth(clamp(p * .96 + .04 * t))
     const size = start.size + (end.size - start.size) * scale + lift * (outward ? 2 : 1.5)
     frames.push({
-      offset: delay + t * (saving ? .90 : .84),
+      offset: delay + t * .84,
       opacity: outward ? 1 - smooth(clamp((t - .89) / .11)) : 1,
       transform: 'translate3d(' + (x - origin.left) + 'px,' + (y - origin.top) + 'px,0) translate(-50%,-50%) scale(' +
         size / Math.max(start.size, end.size) + ')'
@@ -90,7 +84,7 @@ export function fade(start: number, end: number, show: boolean): Keyframe[] {
 
 // Keep the outgoing view inert while the live view renders and reads its
 // data. All transitions own the same two temporary layers and cleanup path.
-export function createFlight(root: HTMLElement, source: HTMLElement, outward: boolean, duration: number, saving: boolean) {
+export function createFlight(root: HTMLElement, source: HTMLElement, outward: boolean, duration: number) {
   const layer = document.createElement('div')
   const echo = document.createElement('div')
   const players: Animation[] = []
@@ -105,7 +99,7 @@ export function createFlight(root: HTMLElement, source: HTMLElement, outward: bo
   echo.append(source)
   root.append(echo, layer)
   return {
-    players, duration, outward, saving, layer, echo, cleanup,
+    players, duration, outward, layer, echo, cleanup,
     // Keep both original surfaces for a reversal that needs a fresh read.
     // The newly mounted workspace stays interactive beneath these inert layers.
     holdDestination(view: HTMLElement) {
@@ -131,7 +125,7 @@ export function createFlight(root: HTMLElement, source: HTMLElement, outward: bo
 export type Flight = ReturnType<typeof createFlight>
 
 export function connectDayViews(flight: Flight, from: Scene, to: Scene) {
-  const { outward, layer, echo, animate, saving } = flight
+  const { outward, layer, echo, animate } = flight
   const board = from.view.matches('.board') ? from : to
   const graph = board === to ? from : to
   const cardOpen = 'translateY(0) scale(1)'
@@ -143,15 +137,6 @@ export function connectDayViews(flight: Flight, from: Scene, to: Scene) {
     animate(element, outward ? fade(.36, .94, true) : fade(0, .32, false))
   }
 
-  // On a busy board fade the three lists rather than promote every card.
-  // Each moving dot still travels independently to its own planet.
-  const groupCards = saving && board.marks.size > 6
-  if (groupCards) {
-    board.view.querySelectorAll('.card-list').forEach((list, lane) => {
-      const beat = lane * .02
-      animate(list, outward ? fade(.06 + beat, .4 + beat, false) : fade(.5 + beat, .91 + beat, true))
-    })
-  }
   for (const [id, card] of board.marks) {
     const planet = graph.marks.get(id)
     if (!planet) continue
@@ -166,12 +151,9 @@ export function connectDayViews(flight: Flight, from: Scene, to: Scene) {
     // A short, bounded stagger follows visual position, never task ID or
     // backlog size. The middle lane leads on the way out, the first on return.
     const beat = outward ? [.036, 0, .062][card.lane] : card.lane * .029
-    const delay = (beat + .086 * (1 - Math.exp(-card.rank * .52))) * (saving ? .6 : 1)
-    animate(image, path(card, planet, board.bounds, flight, delay))
-    animate(planet.node, outward
-      ? fade(delay + (saving ? .74 : .63), delay + (saving ? .90 : .82), true)
-      : fade(delay, delay + .17, false))
-    if (groupCards) continue
+    const delay = beat + .086 * (1 - Math.exp(-card.rank * .52))
+    animate(image, path(card, planet, board.bounds, outward, delay))
+    animate(planet.node, outward ? fade(delay + .63, delay + .82, true) : fade(delay, delay + .17, false))
     animate(card.node, outward ? [
       { opacity: 1, transform: cardOpen, offset: 0 },
       { opacity: 1, transform: cardOpen, offset: delay, easing: 'cubic-bezier(.42,0,.57,1)' },

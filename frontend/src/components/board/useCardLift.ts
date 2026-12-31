@@ -1,5 +1,4 @@
 import { nextTick, onScopeDispose, type Ref } from 'vue'
-import { isLowPower } from '@/composables/usePowerMode'
 
 interface Pickup {
   card: HTMLElement
@@ -41,8 +40,7 @@ export function useCardLift(board: Ref<HTMLElement | null>) {
     const y = pickup?.card === card ? pickup.y : Math.min(height, Math.max(0, event.clientY - top))
     pickup = undefined
     const column = card.closest('.column')
-    // Native dragging follows the pointer independently of WebKit's frame clock.
-    if (reduced.matches || isLowPower() || !column) {
+    if (reduced.matches || !column) {
       transfer.setDragImage(card, x, y)
       return
     }
